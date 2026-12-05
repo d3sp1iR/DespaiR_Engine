@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <UseWPF>true</UseWPF>
+    <ApplicationIcon>assets/icon.ico</ApplicationIcon>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>DespaiR.Hub</AssemblyName>
+    <RootNamespace>DespaiR.Hub</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="assets/icon.ico" />
+  </ItemGroup>
+</Project>

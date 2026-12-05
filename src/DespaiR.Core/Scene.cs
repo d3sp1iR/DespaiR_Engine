@@ -68,6 +68,13 @@ public sealed class Scene
         }
     }
 
+    internal void RestoreEntity(EntityId entity, Vector2 position)
+    {
+        if (!entity.IsValid || positions.ContainsKey(entity))
+            throw new InvalidOperationException($"Entity {entity} cannot be restored.");
+        positions.Add(entity, new Position(position));
+    }
+
     public bool DestroyEntity(EntityId entity) => positions.Remove(entity);
 
     public bool Exists(EntityId entity) => positions.ContainsKey(entity);
