@@ -1,0 +1,12 @@
+/home/despy/projects/DespaiR_Engine/src/DespaiR.Core/bin/Debug/net10.0/DespaiR.Core.deps.json
+/home/despy/projects/DespaiR_Engine/src/DespaiR.Core/bin/Debug/net10.0/DespaiR.Core.dll
+/home/despy/projects/DespaiR_Engine/src/DespaiR.Core/bin/Debug/net10.0/DespaiR.Core.pdb
+/home/despy/projects/DespaiR_Engine/src/DespaiR.Core/obj/Debug/net10.0/DespaiR.Core.GeneratedMSBuildEditorConfig.editorconfig
+/home/despy/projects/DespaiR_Engine/src/DespaiR.Core/obj/Debug/net10.0/DespaiR.Core.AssemblyInfoInputs.cache
+/home/despy/projects/DespaiR_Engine/src/DespaiR.Core/obj/Debug/net10.0/DespaiR.Core.AssemblyInfo.cs
+/home/despy/projects/DespaiR_Engine/src/DespaiR.Core/obj/Debug/net10.0/DespaiR.Core.csproj.CoreCompileInputs.cache
+/home/despy/projects/DespaiR_Engine/src/DespaiR.Core/obj/Debug/net10.0/DespaiR.Core.sourcelink.json
+/home/despy/projects/DespaiR_Engine/src/DespaiR.Core/obj/Debug/net10.0/DespaiR.Core.dll
+/home/despy/projects/DespaiR_Engine/src/DespaiR.Core/obj/Debug/net10.0/refint/DespaiR.Core.dll
+/home/despy/projects/DespaiR_Engine/src/DespaiR.Core/obj/Debug/net10.0/DespaiR.Core.pdb
+/home/despy/projects/DespaiR_Engine/src/DespaiR.Core/obj/Debug/net10.0/ref/DespaiR.Core.dll
