@@ -12,6 +12,21 @@ internal sealed class EditorGame : Game
 {
     private readonly GraphicsDeviceManager graphics;
     private readonly IsometricGrid grid = new();
+    private readonly string? projectPath;
+    private readonly string? launchError;
+    private Scene? loadedScene;
+    private string sceneStatus = "Демо-сетка M0 (сцена не загружена)";
+
+    public EditorGame(string? projectPath, string? launchError)
+    {
+        this.projectPath = projectPath;
+        this.launchError = launchError;
+        graphics = new GraphicsDeviceManager(this) { PreferredBackBufferWidth = 1280, PreferredBackBufferHeight = 720 };
+        IsFixedTimeStep = false;
+        IsMouseVisible = true;
+        Window.AllowUserResizing = true;
+        Window.Title = "DespaiR Editor — M0";
+    }
     private SpriteBatch spriteBatch = null!;
     private Texture2D pixel = null!;
     private ImGuiRenderer ui = null!;
@@ -22,21 +37,13 @@ internal sealed class EditorGame : Game
     private MouseState previousMouse;
     private bool dragging;
 
-    public EditorGame()
-    {
-        graphics = new GraphicsDeviceManager(this) { PreferredBackBufferWidth = 1280, PreferredBackBufferHeight = 720 };
-        IsFixedTimeStep = false;
-        IsMouseVisible = true;
-        Window.AllowUserResizing = true;
-        Window.Title = "DespaiR Editor — M0";
-    }
-
     protected override void Initialize()
     {
         base.Initialize();
         viewportSize = new NumVector2(GraphicsDevice.Viewport.Width, GraphicsDevice.Viewport.Height);
         camera = new Camera(viewportSize, ViewCenter());
         previousMouse = Mouse.GetState();
+        LoadProjectScene();
     }
 
     protected override void LoadContent()
@@ -61,6 +68,9 @@ internal sealed class EditorGame : Game
         ImGui.SetNextWindowSize(new NumVector2(320, 190), ImGuiCond.FirstUseEver);
         ImGui.Begin("Редактор сетки");
         ImGui.Text("Изометрическая сетка: 16 × 16");
+        ImGui.TextWrapped(sceneStatus);
+        if (projectPath is not null) ImGui.TextWrapped($"Проект: {projectPath}");
+        ImGui.Separator();
         ImGui.Text(selected is { } s ? $"Выбрана клетка: {s.X}, {s.Y}" : "Клетка не выбрана");
         ImGui.Text(hovered is { } h ? $"Под курсором: {h.X}, {h.Y}" : "Под курсором: —");
         ImGui.Text($"Масштаб: {camera.Zoom:P0}");
@@ -91,6 +101,36 @@ internal sealed class EditorGame : Game
         }
         previousMouse = mouse;
         base.Update(gameTime);
+    }
+
+    private void LoadProjectScene()
+    {
+        if (launchError is not null)
+        {
+            sceneStatus = $"Ошибка запуска: {launchError}";
+            return;
+        }
+        if (projectPath is null) return;
+
+        var (scenePath, error) = EditorLaunch.ResolveScene(projectPath);
+        if (error is not null)
+        {
+            sceneStatus = $"Ошибка проекта: {error}";
+            return;
+        }
+        try
+        {
+            loadedScene = SceneSerializer.Load(scenePath);
+            sceneStatus = $"Сцена загружена: {scenePath} (объектов: {loadedScene.EntityCount}). Редактирование пока не реализовано — показана демо-сетка M0.";
+        }
+        catch (SceneSerializationException ex)
+        {
+            sceneStatus = $"Ошибка загрузки сцены: {ex.Message}. Показана демо-сетка M0.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            sceneStatus = $"Ошибка доступа к сцене: {ex.Message}. Показана демо-сетка M0.";
+        }
     }
 
     private NumVector2 ViewCenter() => viewportSize / 2f - grid.Projection.Project(new NumVector2((grid.Columns - 1) / 2f, (grid.Rows - 1) / 2f));

@@ -4,61 +4,19 @@
         Title="DespaiR Hub" Width="1180" Height="760" MinWidth="850" MinHeight="560"
         WindowStartupLocation="CenterScreen" Background="{StaticResource Graphite}"
         Foreground="{StaticResource TextPrimary}" FontFamily="Segoe UI">
-    <Window.Resources>
-        <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap" /></Style>
-    </Window.Resources>
     <Grid>
         <Grid.ColumnDefinitions><ColumnDefinition Width="238" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-        <Border Grid.Column="0" Background="#111316" Padding="22,28">
-            <DockPanel>
-                <StackPanel DockPanel.Dock="Top">
-                    <TextBlock Text="D" FontFamily="Georgia" FontSize="62" FontWeight="Bold" Foreground="{StaticResource Accent}" HorizontalAlignment="Center" />
-                    <TextBlock Text="DESPAIR" FontFamily="Georgia" FontSize="18" FontWeight="Bold" HorizontalAlignment="Center" />
-                    <TextBlock Text="ENGINE HUB" FontSize="11" Foreground="{StaticResource TextMuted}" HorizontalAlignment="Center" Margin="0,2,0,34" />
-                </StackPanel>
-                <StackPanel>
-                    <TextBlock Text="БИБЛИОТЕКА" FontSize="11" FontWeight="Bold" Foreground="{StaticResource TextMuted}" Margin="0,0,0,10" />
-                    <Button Content="Проекты" Background="{StaticResource Accent}" HorizontalContentAlignment="Left" />
-                    <Button Content="Версии движка" IsEnabled="False" HorizontalContentAlignment="Left" />
-                    <Button Content="Шаблоны" IsEnabled="False" HorizontalContentAlignment="Left" />
-                    <TextBlock Text="Доступны после установки компонентов" FontSize="11" Foreground="{StaticResource TextMuted}" Margin="8,0,0,22" />
-                    <TextBlock Text="ИНСТРУМЕНТЫ" FontSize="11" FontWeight="Bold" Foreground="{StaticResource TextMuted}" Margin="0,0,0,10" />
-                    <Button Content="Документация" IsEnabled="False" HorizontalContentAlignment="Left" />
-                    <Button Content="Настройки" IsEnabled="False" HorizontalContentAlignment="Left" />
-                </StackPanel>
-                <StackPanel DockPanel.Dock="Bottom" Margin="0,24,0,0">
-                    <TextBlock Text="Автономный режим" Foreground="#D8A4A6" FontSize="12" />
-                    <TextBlock Text="Сеть не требуется для локальных проектов" Foreground="{StaticResource TextMuted}" FontSize="11" Margin="0,4,0,0" />
-                </StackPanel>
-            </DockPanel>
-        </Border>
+        <Border Grid.Column="0" Background="#111316" Padding="22,28"><DockPanel>
+            <StackPanel DockPanel.Dock="Top"><TextBlock Text="D" FontFamily="Georgia" FontSize="62" FontWeight="Bold" Foreground="{StaticResource Accent}" HorizontalAlignment="Center" /><TextBlock Text="DESPAIR" FontFamily="Georgia" FontSize="18" FontWeight="Bold" HorizontalAlignment="Center" /><TextBlock Text="ENGINE HUB" FontSize="11" Foreground="{StaticResource TextMuted}" HorizontalAlignment="Center" Margin="0,2,0,34" /></StackPanel>
+            <StackPanel><TextBlock Text="БИБЛИОТЕКА" FontSize="11" FontWeight="Bold" Foreground="{StaticResource TextMuted}" Margin="0,0,0,10" /><Button Content="Проекты" Background="{StaticResource Accent}" HorizontalContentAlignment="Left" /><Button Content="Версии движка" IsEnabled="False" HorizontalContentAlignment="Left" /><Button Content="Шаблоны" IsEnabled="False" HorizontalContentAlignment="Left" /><TextBlock Text="Доступны после установки компонентов" FontSize="11" Foreground="{StaticResource TextMuted}" Margin="8,0,0,22" /></StackPanel>
+            <StackPanel DockPanel.Dock="Bottom"><TextBlock Text="Автономный режим" Foreground="#D8A4A6" FontSize="12" /><TextBlock Text="Сеть не требуется для локальных проектов" Foreground="{StaticResource TextMuted}" FontSize="11" Margin="0,4,0,0" /></StackPanel>
+        </DockPanel></Border>
         <Grid Grid.Column="1" Margin="42,34,48,28">
             <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-            <DockPanel>
-                <TextBlock DockPanel.Dock="Right" Text="Hub 0.1 · локальная библиотека" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" />
-                <StackPanel><TextBlock Text="Проекты" FontSize="32" FontWeight="SemiBold" /><TextBlock Text="Ваши локальные проекты" Foreground="{StaticResource TextMuted}" FontSize="14" Margin="0,5,0,0" /></StackPanel>
-            </DockPanel>
-            <Border Grid.Row="1" Background="{StaticResource Panel}" CornerRadius="8" Padding="16" Margin="0,28,0,22">
-                <DockPanel>
-                    <Button DockPanel.Dock="Right" Content="Открыть проект…" Background="{StaticResource PanelRaised}" Click="OpenProjectClick" />
-                    <Button DockPanel.Dock="Right" Content="Создать проект" Background="{StaticResource Accent}" Click="CreateProjectClick" />
-                    <TextBox x:Name="SearchBox" Text="" Background="{StaticResource PanelRaised}" Foreground="{StaticResource TextPrimary}" BorderThickness="0" Padding="12" FontSize="14" ToolTip="Поиск по имени или пути" />
-                </DockPanel>
-            </Border>
-            <Border Grid.Row="2" Background="#1D2025" CornerRadius="8" Padding="34" BorderBrush="#30343B" BorderThickness="1">
-                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="560">
-                    <TextBlock Text="В библиотеке пока пусто" FontSize="25" FontWeight="SemiBold" HorizontalAlignment="Center" />
-                    <TextBlock Text="Hub работает локально и не загружает проекты или метаданные в сеть. Создайте новый проект или добавьте существующий проект.json." Foreground="{StaticResource TextMuted}" FontSize="14" TextAlignment="Center" Margin="0,14,0,26" />
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                        <Button Content="Создать проект" Background="{StaticResource Accent}" Click="CreateProjectClick" />
-                        <Button Content="Открыть существующий" Click="OpenProjectClick" />
-                    </StackPanel>
-                </StackPanel>
-            </Border>
-            <DockPanel Grid.Row="3" Margin="0,22,0,0">
-                <TextBlock Text="Движок не обнаружен · установите пакет DespaiR Engine для запуска редактора" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" />
-                <TextBlock DockPanel.Dock="Right" Text="Готово к работе без сети" Foreground="#D8A4A6" VerticalAlignment="Center" />
-            </DockPanel>
+            <DockPanel><TextBlock DockPanel.Dock="Right" Text="Hub 0.1 · локальная библиотека" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" /><StackPanel><TextBlock Text="Проекты" FontSize="32" FontWeight="SemiBold" /><TextBlock Text="Ваши локальные проекты" Foreground="{StaticResource TextMuted}" FontSize="14" Margin="0,5,0,0" /></StackPanel></DockPanel>
+            <Border Grid.Row="1" Background="{StaticResource Panel}" CornerRadius="8" Padding="16" Margin="0,28,0,22"><DockPanel><Button DockPanel.Dock="Right" Content="Открыть проект…" Background="{StaticResource PanelRaised}" Click="OpenProjectClick" /><Button DockPanel.Dock="Right" Content="Создать проект" Background="{StaticResource Accent}" Click="CreateProjectClick" /><TextBox x:Name="SearchBox" TextChanged="SearchChanged" Background="{StaticResource PanelRaised}" Foreground="{StaticResource TextPrimary}" BorderThickness="0" Padding="12" FontSize="14" ToolTip="Поиск по имени или пути" /></DockPanel></Border>
+            <ListView x:Name="ProjectList" Grid.Row="2" Background="#1D2025" BorderBrush="#30343B" BorderThickness="1" SelectionMode="Single"><ListView.ItemTemplate><DataTemplate><Border Padding="18" BorderBrush="#30343B" BorderThickness="0,0,0,1"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions><StackPanel><TextBlock Text="{Binding Name}" FontSize="20" FontWeight="SemiBold" /><TextBlock Text="{Binding Path}" Foreground="{StaticResource TextMuted}" Margin="0,6,0,0" /><TextBlock Text="Движок: {Binding EngineVersion}   ·   Последнее открытие: {Binding LastOpenedText}" Foreground="{StaticResource TextMuted}" FontSize="12" Margin="0,6,0,0" /></StackPanel><WrapPanel Grid.Column="1" VerticalAlignment="Center"><Button Content="Открыть" Click="LaunchClick" /><Button Content="Проводник" Click="ExplorerClick" /><Button Content="Убрать" Click="RemoveClick" /></WrapPanel></Grid></Border></DataTemplate></ListView.ItemTemplate></ListView>
+            <DockPanel Grid.Row="3" Margin="0,22,0,0"><TextBlock x:Name="StatusText" Text="Готово к работе без сети" Foreground="#D8A4A6" VerticalAlignment="Center" /><TextBlock DockPanel.Dock="Right" Text="Локальные настройки сохраняются в LocalAppData" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" /></DockPanel>
         </Grid>
     </Grid>
 </Window>
