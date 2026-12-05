@@ -1,93 +1,101 @@
 using System.Diagnostics;
+using System.IO;
 using System.IO.Compression;
+using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using System.Runtime.InteropServices;
+using System.Windows;
 
-const string assetName = "DespaiR-Engine-win-x64.zip";
-const string runtimeName = "DespaiR.Runtime.exe";
-const string manifestName = "install-manifest.json";
+namespace DespaiR.Installer;
 
-string installDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DespaiR Engine");
-string? mode = null;
-
-try
+static class Program
 {
-    bool interactive = args.Length == 0;
-    if (!interactive)
+    const string assetName = "DespaiR-Engine-win-x64.zip";
+    const string runtimeName = "DespaiR.Runtime.exe";
+    const string manifestName = "install-manifest.json";
+    public static string DefaultDirectory => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DespaiR Engine");
+
+    [STAThread]
+    static int Main(string[] args)
     {
-        for (int i = 0; i < args.Length; i++)
+        if (args.Length == 0)
         {
-            switch (args[i])
-            {
-                case "--check" or "--update" or "--launch":
-                    if (mode is not null) throw new ArgumentException("Choose only one of --check, --update or --launch.");
-                    mode = args[i];
-                    break;
-                case "--install-dir":
-                    if (++i == args.Length || string.IsNullOrWhiteSpace(args[i]) || args[i].StartsWith("--"))
-                        throw new ArgumentException("--install-dir requires a directory path.");
-                    installDir = args[i];
-                    break;
-                case "--help" or "-h":
-                    PrintUsage();
-                    return 0;
-                default: throw new ArgumentException($"Unknown argument: {args[i]}");
-            }
+            var app = new Application();
+            return app.Run(new MainWindow());
         }
-
-        return await RunAsync(mode ?? "default", installDir);
-    }
-
-    return await InteractiveMenuAsync(installDir);
-}
-catch (Exception ex) when (IsHandled(ex))
-{
-    Console.Error.WriteLine($"Error: {ex.Message}");
-    PrintNetworkHint(ex);
-    if (args.Length == 0) Pause();
-    return 1;
-}
-
-static async Task<int> InteractiveMenuAsync(string installDir)
-{
-    while (true)
-    {
-        Console.WriteLine();
-        Console.WriteLine("DespaiR Engine installer");
-        Console.WriteLine("1. Install or update");
-        Console.WriteLine("2. Launch");
-        Console.WriteLine("3. Check for updates");
-        Console.WriteLine("4. Exit");
-        Console.Write("Choose an option [1-4]: ");
-        string? choice = Console.ReadLine()?.Trim();
-        if (choice is null or "4" || string.Equals(choice, "q", StringComparison.OrdinalIgnoreCase)) return 0;
-        if (choice is not ("1" or "2" or "3"))
-        {
-            Console.WriteLine("Please choose 1, 2, 3 or 4.");
-            continue;
-        }
-
+        AttachConsole(-1);
         try
         {
-            await RunAsync(choice switch { "1" => "--update", "2" => "--launch", _ => "--check" }, installDir);
+            string? mode = null;
+            string installDir = DefaultDirectory;
+            for (int i = 0; i < args.Length; i++)
+                switch (args[i])
+                {
+                    case "--check" or "--update" or "--launch":
+                        if (mode is not null) throw new ArgumentException("Choose only one of --check, --update or --launch.");
+                        mode = args[i]; break;
+                    case "--install-dir":
+                        if (++i == args.Length || string.IsNullOrWhiteSpace(args[i]) || args[i].StartsWith("--")) throw new ArgumentException("--install-dir requires a directory path.");
+                        installDir = args[i]; break;
+                    case "--help" or "-h": PrintUsage(); return 0;
+                    default: throw new ArgumentException($"Unknown argument: {args[i]}");
+                }
+            return RunAsync(mode ?? "default", installDir).GetAwaiter().GetResult();
         }
-        catch (Exception ex) when (IsHandled(ex))
-        {
-            Console.Error.WriteLine($"Error: {ex.Message}");
-            PrintNetworkHint(ex);
-            Pause();
-        }
+        catch (Exception ex) when (IsHandled(ex)) { Console.Error.WriteLine($"Error: {ex.Message}"); PrintNetworkHint(ex); return 1; }
     }
-}
 
-static async Task<int> RunAsync(string mode, string requestedInstallDir)
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool AttachConsole(int processId);
+
+    static void CreateShortcut(string runtime, string installDir, Action<string>? progress)
+    {
+        string? warning = null;
+        var thread = new Thread(() =>
+        {
+            string? temp = null;
+            object? shell = null, link = null;
+            try
+            {
+                string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                if (string.IsNullOrWhiteSpace(desktop)) throw new IOException("Desktop directory is unavailable.");
+                string destination = Path.Combine(desktop, "DespaiR Engine.lnk");
+                if (File.Exists(destination)) { warning = "Desktop shortcut already exists; it was not overwritten."; return; }
+                temp = Path.Combine(desktop, ".despair-" + Guid.NewGuid().ToString("N") + ".lnk");
+                var type = Type.GetTypeFromProgID("WScript.Shell") ?? throw new InvalidOperationException("Windows Script Host is unavailable.");
+                shell = Activator.CreateInstance(type) ?? throw new InvalidOperationException("Cannot create Windows shell.");
+                link = ((dynamic)shell).CreateShortcut(temp);
+                ((dynamic)link).TargetPath = runtime;
+                ((dynamic)link).WorkingDirectory = installDir;
+                ((dynamic)link).IconLocation = runtime + ",0";
+                ((dynamic)link).Description = "DespaiR Engine";
+                ((dynamic)link).Save();
+                File.Move(temp, destination, false);
+            }
+            catch (Exception ex) { warning = "Installation succeeded, but the desktop shortcut could not be created: " + ex.Message; }
+            finally
+            {
+                if (link is not null && Marshal.IsComObject(link)) Marshal.FinalReleaseComObject(link);
+                if (shell is not null && Marshal.IsComObject(shell)) Marshal.FinalReleaseComObject(shell);
+                if (temp is not null) TryDelete(temp, false);
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (warning is not null) { if (progress is null) Console.Error.WriteLine("Warning: " + warning); else progress(warning); }
+    }
+
+public static async Task<int> RunAsync(string mode, string requestedInstallDir, Action<string>? progress = null)
 {
+    void Report(string message) { progress?.Invoke(message); if (progress is null) Console.WriteLine(message); }
     string installDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(requestedInstallDir));
     string? parent = Path.GetDirectoryName(installDir);
     if (parent is null) throw new ArgumentException("The installation directory cannot be a drive root.");
     string versionFile = Path.Combine(installDir, "version.txt");
     string runtime = Path.Combine(installDir, runtimeName);
-    Console.WriteLine($"DespaiR Engine installer\nInstallation: {installDir}");
+    Report($"DespaiR Engine installer\nInstallation: {installDir}");
 
     if (mode == "--launch")
     {
@@ -98,7 +106,7 @@ static async Task<int> RunAsync(string mode, string requestedInstallDir)
     using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
     client.DefaultRequestHeaders.UserAgent.ParseAdd("DespaiR-Installer/1.0");
     client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
-    Console.WriteLine("Checking GitHub for the latest demo release...");
+    Report("Checking GitHub for the latest demo release...");
     var releases = new List<Release>();
     for (int page = 1; ; page++)
     {
@@ -125,10 +133,11 @@ static async Task<int> RunAsync(string mode, string requestedInstallDir)
         ?? throw new InvalidOperationException("No published stable release with a tag ending in -demo was found.");
     string? localVersion = File.Exists(versionFile) ? (await File.ReadAllTextAsync(versionFile)).Trim() : null;
     bool current = string.Equals(localVersion, release.Tag, StringComparison.Ordinal) && File.Exists(runtime);
-    Console.WriteLine($"Installed: {localVersion ?? "(none)"}\nLatest:    {release.Tag}\nStatus:    {(current ? "up to date" : "installation or update available")}");
+    Report($"Installed: {localVersion ?? "(none)"}\nLatest:    {release.Tag}\nStatus:    {(current ? "up to date" : "installation or update available")}");
     if (mode == "--check") return 0;
     if (current)
     {
+        if (mode == "--update") CreateShortcut(runtime, installDir, progress);
         if (mode == "default") Launch(runtime, installDir);
         return 0;
     }
@@ -146,7 +155,7 @@ static async Task<int> RunAsync(string mode, string requestedInstallDir)
     string zip = Path.Combine(parent, ".despair-download-" + Guid.NewGuid().ToString("N") + ".zip");
     try
     {
-        Console.WriteLine($"Downloading {assetName}...");
+        Report($"Downloading {assetName}...");
         using (var response = await client.GetAsync(downloadUri, HttpCompletionOption.ResponseHeadersRead))
         {
             response.EnsureSuccessStatusCode();
@@ -154,7 +163,7 @@ static async Task<int> RunAsync(string mode, string requestedInstallDir)
             await response.Content.CopyToAsync(output);
         }
 
-        Console.WriteLine("Extracting and validating ZIP...");
+        Report("Extracting and validating ZIP...");
         var files = ValidateArchive(zip);
         Directory.CreateDirectory(staging);
         ZipFile.ExtractToDirectory(zip, staging);
@@ -165,7 +174,7 @@ static async Task<int> RunAsync(string mode, string requestedInstallDir)
         await File.WriteAllTextAsync(Path.Combine(staging, "version.txt"), release.Tag + Environment.NewLine);
         await File.WriteAllTextAsync(Path.Combine(staging, manifestName), JsonSerializer.Serialize(new InstallManifest(files.Order(StringComparer.Ordinal)), new JsonSerializerOptions { WriteIndented = true }));
 
-        Console.WriteLine("Installing... Close the runtime if it is running.");
+        Report("Installing... Close the runtime if it is running.");
         bool hadPrevious = Directory.Exists(installDir);
         if (hadPrevious) Directory.Move(installDir, backup);
         try { Directory.Move(staging, installDir); }
@@ -183,13 +192,14 @@ static async Task<int> RunAsync(string mode, string requestedInstallDir)
             try { Directory.Delete(backup, true); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Console.Error.WriteLine($"Warning: could not remove old installation at {backup}: {ex.Message}"); }
         }
-        Console.WriteLine("Installation complete.");
+        Report("Installation complete.");
     }
     finally
     {
         TryDelete(zip, false);
         TryDelete(staging, true);
     }
+    CreateShortcut(runtime, installDir, progress);
     if (mode == "default") Launch(runtime, installDir);
     return 0;
 }
@@ -278,11 +288,13 @@ static void Launch(string runtime, string installDir)
     Process.Start(new ProcessStartInfo(runtime) { WorkingDirectory = installDir, UseShellExecute = true });
 }
 
-static void PrintUsage() => Console.WriteLine("DespaiR.Installer.exe [--check | --update | --launch] [--install-dir PATH]\nNo arguments: interactive menu. CLI flags never prompt.\n--check: report only; --update: install/update without launching; --launch: launch installed version offline.");
+static void PrintUsage() => Console.WriteLine("DespaiR.Installer.exe [--check | --update | --launch] [--install-dir PATH]\nNo arguments: graphical interface. CLI flags never prompt.\n--check: report only; --update: install/update without launching; --launch: launch installed version offline.");
 static bool IsHandled(Exception ex) => ex is HttpRequestException or TaskCanceledException or IOException or UnauthorizedAccessException or InvalidDataException or JsonException or InvalidOperationException or ArgumentException or System.ComponentModel.Win32Exception or NotSupportedException;
 static void PrintNetworkHint(Exception ex) { if (ex is HttpRequestException or TaskCanceledException) Console.Error.WriteLine("Check your connection, GitHub availability and API rate limits, then try again."); }
 static void Pause() { Console.WriteLine("Press Enter to return to the menu..."); Console.ReadLine(); }
 static void TryDelete(string path, bool directory) { try { if (directory && Directory.Exists(path)) Directory.Delete(path, true); else if (!directory && File.Exists(path)) File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+
+}
 
 record Release(string Tag, DateTimeOffset Published, string? Url);
 record InstallManifest(IEnumerable<string> Files);

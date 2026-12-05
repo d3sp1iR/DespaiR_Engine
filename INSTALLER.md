@@ -1,6 +1,6 @@
 # DespaiR Engine installer
 
-The installer is a Windows x64 console bootstrapper. It needs Windows x64, network access to GitHub for checks and updates, and write access to the installation directory. The published bootstrapper includes .NET; users do not need to install .NET separately.
+The installer is a Windows x64 WPF GUI bootstrapper. It needs Windows x64, network access to GitHub for checks and updates, and write access to the installation directory. The published installer includes .NET; users do not need to install .NET separately. It creates a `DespaiR Engine.lnk` shortcut on the user's desktop after a successful installation/update; an existing shortcut is preserved.
 
 ## Build and publish
 
@@ -19,7 +19,7 @@ Run `installer-publish/DespaiR.Installer.exe` on Windows. Keep the installer out
 DespaiR.Installer.exe [--check | --update | --launch] [--install-dir PATH]
 ```
 
-* With no arguments (the double-click case), an interactive menu offers **Install or update**, **Launch**, **Check for updates**, and **Exit**. Errors pause before returning to the menu.
+* With no arguments (the double-click case), the graphical window offers installation/update, version checking and launching. Errors appear in the status area.
 * CLI modes never prompt: `--check` reports installed and latest versions without modifying files or launching; `--update` installs or updates without launching; `--launch` launches the installed runtime without accessing the network.
 * `--install-dir PATH` overrides `%LocalAppData%\DespaiR Engine`; its `version.txt` is used instead of the default one. If this is the only flag, the installer checks, installs or updates if needed, then launches without prompting.
 * `--help` shows usage. Errors return exit code 1; success returns 0.

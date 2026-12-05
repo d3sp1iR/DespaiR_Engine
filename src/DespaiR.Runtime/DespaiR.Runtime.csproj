@@ -4,6 +4,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <ApplicationIcon>../DespaiR.Installer/assets/icon.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <None Update="Scenes/**/*.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Always" />
