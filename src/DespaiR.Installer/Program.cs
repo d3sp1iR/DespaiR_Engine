@@ -21,8 +21,22 @@ static class Program
     {
         if (args.Length == 0)
         {
-            var app = new Application();
-            return app.Run(new MainWindow());
+            try
+            {
+                var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
+                app.DispatcherUnhandledException += (_, e) =>
+                {
+                    ShowStartupError(e.Exception);
+                    e.Handled = true;
+                    app.Shutdown(1);
+                };
+                return app.Run(new MainWindow());
+            }
+            catch (Exception ex)
+            {
+                ShowStartupError(ex);
+                return 1;
+            }
         }
         AttachConsole(-1);
         try
@@ -44,6 +58,13 @@ static class Program
             return RunAsync(mode ?? "default", installDir).GetAwaiter().GetResult();
         }
         catch (Exception ex) when (IsHandled(ex)) { Console.Error.WriteLine($"Error: {ex.Message}"); PrintNetworkHint(ex); return 1; }
+    }
+
+    static void ShowStartupError(Exception exception)
+    {
+        string message = $"DespaiR Engine Installer не смог запуститься.\n\n{exception.Message}";
+        try { MessageBox.Show(message, "DespaiR Engine Installer", MessageBoxButton.OK, MessageBoxImage.Error); }
+        catch { }
     }
 
     [DllImport("kernel32.dll", SetLastError = true)]
