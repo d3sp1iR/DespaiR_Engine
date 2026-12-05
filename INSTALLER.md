@@ -8,10 +8,18 @@ With the .NET 10 SDK, on Linux or Windows:
 
 ```sh
 dotnet build src/DespaiR.Installer/DespaiR.Installer.csproj
-dotnet publish src/DespaiR.Installer/DespaiR.Installer.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o ./installer-publish
+dotnet publish src/DespaiR.Installer/DespaiR.Installer.csproj -c Release -p:PublishProfile=win-x64-singlefile -o ./installer-publish
 ```
 
 Run `installer-publish/DespaiR.Installer.exe` on Windows. Keep the installer outside the installation directory.
+
+For startup diagnostics from a terminal, publish the console-subsystem variant:
+
+```sh
+dotnet publish src/DespaiR.Installer/DespaiR.Installer.csproj -c Release -p:PublishProfile=win-x64-diagnostic -o ./installer-diagnostic
+```
+
+The GUI and diagnostic profiles are otherwise the same application. Both are self-contained `win-x64` single-file publishes. `IncludeNativeLibrariesForSelfExtract=true` is required for a genuinely single executable: without it, native runtime/WPF components remain beside the app or the bundled app can fail before managed startup. Compression is enabled to reduce the bundle; trimming is deliberately disabled because WPF/XAML and COM activation are reflection-sensitive. `RuntimeIdentifier=win-x64` and `SelfContained=true` make the target explicit and prevent a framework-dependent artifact from being distributed accidentally.
 
 ## Usage
 
