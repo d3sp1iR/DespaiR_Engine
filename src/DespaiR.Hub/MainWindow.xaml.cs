@@ -51,7 +51,7 @@ public partial class MainWindow : Window
     {
         if ((sender as Button)?.DataContext is not HubProject project) return;
         if (!File.Exists(project.Path)) { ShowError("Файл project.json больше не найден."); return; }
-        var editor = FindEditor();
+        var editor = FindEditor(project.EngineVersion);
         if (editor is null) { ShowError("DespaiR.Editor.exe не найден рядом с Hub или в папке Engines."); return; }
         try { Process.Start(new ProcessStartInfo(editor, $"--project \"{project.Path}\"") { UseShellExecute = true }); library.MarkOpened(project); RefreshProjects(); }
         catch (Exception ex) { ShowError("Не удалось запустить редактор: " + ex.Message); }
@@ -68,9 +68,22 @@ public partial class MainWindow : Window
         if ((sender as Button)?.DataContext is HubProject project && MessageBox.Show($"Убрать «{project.Name}» из списка? Файлы не будут удалены.", "Убрать проект", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes) { library.Remove(project); RefreshProjects(); }
     }
 
-    private static string? FindEditor()
+    private static string? FindEditor(string? preferredVersion)
     {
-        var candidates = new[] { Path.Combine(AppContext.BaseDirectory, "DespaiR.Editor.exe"), Path.Combine(AppContext.BaseDirectory, "Engines", "DespaiR.Editor.exe") };
+        var candidates = new List<string>();
+        if (!string.IsNullOrWhiteSpace(preferredVersion))
+            candidates.Add(Path.Combine(AppContext.BaseDirectory, "Engines", preferredVersion, "win-x64", "DespaiR.Editor.exe"));
+        candidates.Add(Path.Combine(AppContext.BaseDirectory, "DespaiR.Editor.exe"));
+        string engines = Path.Combine(AppContext.BaseDirectory, "Engines");
+        if (Directory.Exists(engines))
+        {
+            candidates.AddRange(Directory.EnumerateDirectories(engines)
+                .OrderByDescending(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+                .Select(version => Path.Combine(version, "win-x64", "DespaiR.Editor.exe")));
+            candidates.AddRange(Directory.EnumerateDirectories(engines)
+                .OrderByDescending(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+                .Select(version => Path.Combine(version, "DespaiR.Editor.exe")));
+        }
         return candidates.FirstOrDefault(File.Exists);
     }
 

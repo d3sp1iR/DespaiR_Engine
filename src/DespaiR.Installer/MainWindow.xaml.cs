@@ -8,13 +8,14 @@ namespace DespaiR.Installer;
 public partial class MainWindow : Window
 {
     private bool busy;
+    private CancellationTokenSource? cancellation;
     private static string SettingsPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DespaiR Engine Setup", "settings.json");
 
     public MainWindow()
     {
         InitializeComponent();
         LocationText.Text = LoadInstallDirectory() ?? Program.DefaultDirectory;
-        Closing += (_, e) => { if (busy) e.Cancel = true; };
+        Closing += (_, e) => { if (busy) { cancellation?.Cancel(); e.Cancel = true; } };
     }
 
     private void BrowseClick(object sender, RoutedEventArgs e)
@@ -61,19 +62,23 @@ public partial class MainWindow : Window
     private async void CheckClick(object sender, RoutedEventArgs e) => await Run("--check");
     private async void UpdateClick(object sender, RoutedEventArgs e) => await Run("--update");
     private async void LaunchClick(object sender, RoutedEventArgs e) => await Run("--launch");
+    private void CancelClick(object sender, RoutedEventArgs e) => cancellation?.Cancel();
 
     private async Task Run(string mode)
     {
         busy = true;
         BrowseButton.IsEnabled = CheckButton.IsEnabled = UpdateButton.IsEnabled = LaunchButton.IsEnabled = false;
         Progress.Visibility = Visibility.Visible;
+        CancelButton.Visibility = Visibility.Visible;
         StatusText.Foreground = System.Windows.Media.Brushes.White;
         StatusText.Text = "Working…";
         try
         {
             string installDirectory = LocationText.Text;
             IProgress<string> progress = new Progress<string>(message => StatusText.Text = message);
-            int result = await Task.Run(() => Program.RunAsync(mode, installDirectory, progress.Report));
+            var selection = new ComponentSelection(HubCheck.IsChecked == true, EditorCheck.IsChecked == true, RuntimeCheck.IsChecked == true);
+            cancellation = new CancellationTokenSource();
+            int result = await Program.RunAsync(mode, installDirectory, selection, ShortcutCheck.IsChecked == true, progress.Report, cancellation.Token);
             if (mode == "--update" && result == 0)
             {
                 try { SaveInstallDirectory(Path.TrimEndingDirectorySeparator(Path.GetFullPath(installDirectory))); }
@@ -82,7 +87,7 @@ public partial class MainWindow : Window
                     StatusText.Text = "Установка выполнена, но не удалось сохранить путь: " + ex.Message;
                 }
             }
-            if (mode == "--launch") StatusText.Text = "Runtime launched.";
+            if (mode == "--launch") StatusText.Text = "Hub launched.";
         }
         catch (Exception ex)
         {
@@ -91,8 +96,11 @@ public partial class MainWindow : Window
         }
         finally
         {
+            cancellation?.Dispose();
+            cancellation = null;
             busy = false;
             Progress.Visibility = Visibility.Collapsed;
+            CancelButton.Visibility = Visibility.Collapsed;
             BrowseButton.IsEnabled = CheckButton.IsEnabled = UpdateButton.IsEnabled = LaunchButton.IsEnabled = true;
         }
     }

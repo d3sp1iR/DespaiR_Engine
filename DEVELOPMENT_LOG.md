@@ -1,5 +1,17 @@
 # Журнал разработки DespaiR Engine
 
+## 2026-12-06 — M5 автономная поставка
+
+- Setup расширен до автономной Windows x64-поставки полного набора Hub + Editor + Runtime.
+- Установка использует структуру `Hub/` и `Engines/<version>/win-x64/`, поддерживает side-by-side версии и локальный ZIP рядом с Setup без сети.
+- Добавлены выбор компонентов, необязательный ярлык на Hub, mutex, проверка записи/свободного места, отмена CLI/GUI, rollback-safe staging и SHA-256 записи пакета.
+- Добавлены `--uninstall`, `--uninstall-hub`, `--uninstall-version VERSION`; удаляются только manifest-listed файлы, пользовательские проекты сохраняются. Установка регистрируется в Windows Uninstall для текущего пользователя.
+- Hub выбирает Editor по версии проекта и установленным `Engines/<version>/win-x64`.
+- Добавлены `scripts/build-m5-package.sh` и `scripts/validate-m5-package.sh`; пакет публикуется self-contained для win-x64, а MonoGame payload остаётся рядом с Editor/Runtime.
+- Собран и проверен локальный пакет: `Builds/m5/DespaiR-Engine-win-x64.zip` и `Builds/m5/DespaiR-Installer-win-x64.exe`.
+- Проверка: `dotnet build DespaiR.sln` — 0 ошибок; `dotnet test DespaiR.sln` — 43/43; валидатор M5 прошёл.
+- Ограничение приёмки: визуальная проверка WPF/MonoGame и реальная установка на Windows x64 требуют запуска артефактов на Windows; в текущей Linux-среде выполнены сборка, статические проверки и тесты.
+
 ## 2026-12-06 — Hub, Editor project launch и Distribution
 
 - Hub получил локальную библиотеку проектов: создание минимального project.json, импорт существующего, поиск, удаление записи без удаления файлов и запуск Editor с `--project`.

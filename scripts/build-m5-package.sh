@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CONFIG="${CONFIGURATION:-Release}"
+RID="${RUNTIME_IDENTIFIER:-win-x64}"
+VERSION="${1:-${VERSION:-}}"
+OUTPUT_DIR="${OUTPUT_DIR:-$ROOT_DIR/Builds/m5}"
+WORK_DIR="$OUTPUT_DIR/.work"
+PACKAGE_NAME="DespaiR-Engine-${RID}.zip"
+
+if [[ -z "$VERSION" ]]; then
+  VERSION="$(git -C "$ROOT_DIR" describe --tags --always --dirty 2>/dev/null || true)"
+fi
+if [[ -z "$VERSION" ]]; then VERSION="0.1.0"; fi
+# The installer uses the version as a directory name. Do not emit path separators.
+if [[ ! "$VERSION" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]]; then
+  echo "Invalid version '$VERSION': use only letters, numbers, '.', '_', '+', and '-'." >&2
+  exit 2
+fi
+if [[ "$RID" != "win-x64" ]]; then
+  echo "This package format is Windows x64 only (RUNTIME_IDENTIFIER must be win-x64)." >&2
+  exit 2
+fi
+
+command -v dotnet >/dev/null || { echo "dotnet SDK is required." >&2; exit 2; }
+command -v python3 >/dev/null || { echo "python3 is required to create the manifest and ZIP." >&2; exit 2; }
+
+rm -rf "$WORK_DIR"
+mkdir -p "$WORK_DIR" "$OUTPUT_DIR"
+
+publish() {
+  local project="$1" name="$2"
+  local out="$WORK_DIR/$name"
+  echo "Publishing $name ($RID)..."
+  dotnet publish "$ROOT_DIR/src/$project/$project.csproj" \
+    -c "$CONFIG" -r "$RID" --self-contained true \
+    -p:PublishSingleFile=false -p:DebugType=None -p:DebugSymbols=false \
+    -o "$out"
+}
+
+# Keep Editor and Runtime unpacked: MonoGame DesktopGL ships native files which
+# must remain beside the executable on Windows.
+publish DespaiR.Hub Hub
+publish DespaiR.Editor Editor
+publish DespaiR.Runtime Runtime
+
+echo "Publishing Installer (single-file)..."
+dotnet publish "$ROOT_DIR/src/DespaiR.Installer/DespaiR.Installer.csproj" \
+  -c "$CONFIG" -r "$RID" --self-contained true \
+  -p:PublishProfile=win-x64-singlefile -p:DebugType=None -p:DebugSymbols=false \
+  -o "$WORK_DIR/Installer"
+
+python3 - "$WORK_DIR" "$OUTPUT_DIR" "$VERSION" "$RID" "$PACKAGE_NAME" <<'PY'
+import hashlib
+import json
+import os
+import shutil
+import sys
+import zipfile
+from pathlib import Path
+
+work, output, version, rid, package_name = map(Path, sys.argv[1:])
+version = str(version)
+rid = str(rid)
+output = Path(output)
+package_dir = work / "package"
+if package_dir.exists():
+    shutil.rmtree(package_dir)
+package_dir.mkdir()
+
+# The installer expects package files at the archive root. It later fans shared
+# files out into Hub/ and Engines/<version>/win-x64.
+for source_name, exe_name in [
+    ("Hub", "DespaiR.Hub.exe"),
+    ("Editor", "DespaiR.Editor.exe"),
+    ("Runtime", "DespaiR.Runtime.exe"),
+]:
+    source = work / source_name
+    for item in source.rglob("*"):
+        if item.is_dir():
+            continue
+        relative = item.relative_to(source)
+        # Keep the three launchers flat and retain every self-contained publish's
+        # native/runtime payload in its own directory. Different DesktopGL
+        # publishes can contain same-named but different native files.
+        target = package_dir / (exe_name if relative.name.lower() == exe_name.lower() else source_name / relative)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(item, target)
+
+manifest_path = package_dir / "distribution-manifest.json"
+files = []
+for item in sorted(package_dir.rglob('*'), key=lambda p: p.as_posix().lower()):
+    if item == manifest_path or not item.is_file():
+        continue
+    relative = item.relative_to(package_dir).as_posix()
+    digest = hashlib.sha256(item.read_bytes()).hexdigest()
+    files.append({"path": relative, "size": item.stat().st_size, "sha256": digest})
+
+manifest = {
+    "product": "DespaiR Engine",
+    "build": os.environ.get("BUILD_NUMBER") or os.environ.get("GITHUB_SHA") or "local",
+    "version": version,
+    "os": "windows",
+    "architecture": "x64",
+    "entrypoint": "DespaiR.Hub.exe",
+    "components": files,
+}
+manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+(package_dir / "version.txt").write_text(version + "\n", encoding="utf-8")
+
+zip_path = output / package_name
+if zip_path.exists():
+    zip_path.unlink()
+with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+    for item in sorted(package_dir.rglob('*'), key=lambda p: p.as_posix().lower()):
+        if item.is_file():
+            archive.write(item, item.relative_to(package_dir).as_posix())
+print(f"Created {zip_path}")
+PY
+
+"$ROOT_DIR/scripts/validate-m5-package.sh" "$OUTPUT_DIR/$PACKAGE_NAME"
+cp "$WORK_DIR/Installer/DespaiR.Installer.exe" "$OUTPUT_DIR/DespaiR-Installer-win-x64.exe"
+echo "Installer: $OUTPUT_DIR/DespaiR-Installer-win-x64.exe"
+echo "Package:   $OUTPUT_DIR/$PACKAGE_NAME"
