@@ -1,7 +1,7 @@
 <Window x:Class="DespaiR.Installer.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="DespaiR Engine" Icon="/DespaiR.Installer;component/assets/icon.ico" Width="720" Height="550" MinWidth="620" MinHeight="500"
+        Title="DespaiR Engine" Width="720" Height="550" MinWidth="620" MinHeight="500"
         WindowStartupLocation="CenterScreen" Background="#10121C" Foreground="#F3F4FC" FontFamily="Segoe UI">
     <Window.Resources>
         <Style TargetType="Button">

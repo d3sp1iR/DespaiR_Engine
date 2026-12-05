@@ -26,7 +26,7 @@ static class Program
                 var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
                 app.DispatcherUnhandledException += (_, e) =>
                 {
-                    ShowStartupError(e.Exception);
+                    ReportStartupError(e.Exception);
                     e.Handled = true;
                     app.Shutdown(1);
                 };
@@ -34,7 +34,7 @@ static class Program
             }
             catch (Exception ex)
             {
-                ShowStartupError(ex);
+                ReportStartupError(ex);
                 return 1;
             }
         }
@@ -60,9 +60,15 @@ static class Program
         catch (Exception ex) when (IsHandled(ex)) { Console.Error.WriteLine($"Error: {ex.Message}"); PrintNetworkHint(ex); return 1; }
     }
 
-    static void ShowStartupError(Exception exception)
+    static void ReportStartupError(Exception exception)
     {
-        string message = $"DespaiR Engine Installer не смог запуститься.\n\n{exception.Message}";
+        string message = $"DespaiR Engine Installer не смог запуститься.\n\n{exception}";
+        try
+        {
+            string log = Path.Combine(Path.GetTempPath(), "DespaiR.Installer-startup.log");
+            File.WriteAllText(log, message);
+        }
+        catch { }
         try { MessageBox.Show(message, "DespaiR Engine Installer", MessageBoxButton.OK, MessageBoxImage.Error); }
         catch { }
     }
