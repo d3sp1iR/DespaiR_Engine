@@ -10,6 +10,15 @@
     <AssemblyName>DespaiR.Installer</AssemblyName>
     <RootNamespace>DespaiR.Installer</RootNamespace>
   </PropertyGroup>
+
+  <!-- Keep the ordinary build convenient, but make every single-file publish
+       carry the native WPF/runtime components in its extraction bundle. -->
+  <PropertyGroup Condition="'$(PublishSingleFile)' == 'true'">
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+  </PropertyGroup>
   <ItemGroup>
     <Resource Include="assets/icon.ico" />
   </ItemGroup>
