@@ -130,14 +130,22 @@ public static async Task<int> RunAsync(string mode, string requestedInstallDir, 
         return 0;
     }
 
+    string localZip = Path.Combine(AppContext.BaseDirectory, assetName);
+    bool useLocal = mode == "--update" && File.Exists(localZip);
+    Release? release = null;
+    Uri? downloadUri = null;
     using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
     client.DefaultRequestHeaders.UserAgent.ParseAdd("DespaiR-Installer/1.0");
     client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+    if (!useLocal)
+    {
     Report("Checking GitHub for the latest demo release...");
     var releases = new List<Release>();
     for (int page = 1; ; page++)
     {
         using var response = await client.GetAsync($"https://api.github.com/repos/d3sp1iR/DespaiR_Engine/releases?per_page=100&page={page}");
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+            throw new HttpRequestException($"GitHub returned 404 for releases. The repository may be private or unavailable; place {assetName} next to the installer for an offline update.", null, response.StatusCode);
         response.EnsureSuccessStatusCode();
         using var json = JsonDocument.Parse(await response.Content.ReadAsStreamAsync());
         int count = json.RootElement.GetArrayLength();
@@ -156,7 +164,7 @@ public static async Task<int> RunAsync(string mode, string requestedInstallDir, 
         if (count < 100) break;
     }
 
-    Release release = releases.OrderByDescending(r => r.Published).FirstOrDefault()
+    release = releases.OrderByDescending(r => r.Published).FirstOrDefault()
         ?? throw new InvalidOperationException("No published stable release with a tag ending in -demo was found.");
     string? localVersion = File.Exists(versionFile) ? (await File.ReadAllTextAsync(versionFile)).Trim() : null;
     bool current = string.Equals(localVersion, release.Tag, StringComparison.Ordinal) && File.Exists(runtime);
@@ -169,8 +177,10 @@ public static async Task<int> RunAsync(string mode, string requestedInstallDir, 
         return 0;
     }
 
-    if (release.Url is null || !Uri.TryCreate(release.Url, UriKind.Absolute, out var downloadUri) || downloadUri.Scheme != Uri.UriSchemeHttps)
+    if (release.Url is null || !Uri.TryCreate(release.Url, UriKind.Absolute, out downloadUri) || downloadUri.Scheme != Uri.UriSchemeHttps)
         throw new InvalidOperationException($"Release {release.Tag} does not contain a valid HTTPS asset named {assetName}.");
+    }
+    else Report($"Using local package: {localZip}");
     EnsureSafeToReplace(installDir, manifestName);
     string? executable = Environment.ProcessPath;
     if (executable is not null && Path.GetFullPath(executable).StartsWith(installDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
@@ -182,14 +192,29 @@ public static async Task<int> RunAsync(string mode, string requestedInstallDir, 
     string zip = Path.Combine(parent, ".despair-download-" + Guid.NewGuid().ToString("N") + ".zip");
     try
     {
-        Report($"Downloading {assetName}...");
-        using (var response = await client.GetAsync(downloadUri, HttpCompletionOption.ResponseHeadersRead))
+        if (useLocal)
         {
+            Report("Copying local package...");
+            File.Copy(localZip, zip);
+        }
+        else
+        {
+            Report($"Downloading {assetName}...");
+            using var response = await client.GetAsync(downloadUri!, HttpCompletionOption.ResponseHeadersRead);
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+                throw new HttpRequestException($"GitHub returned 404 for the release asset. The repository or asset may be private or unavailable; place {assetName} next to the installer for an offline update.", null, response.StatusCode);
             response.EnsureSuccessStatusCode();
             await using var output = File.Create(zip);
             await response.Content.CopyToAsync(output);
         }
 
+        string version;
+        if (useLocal)
+        {
+            await using var input = File.OpenRead(zip);
+            version = "local-sha256:" + Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(input)).ToLowerInvariant();
+        }
+        else version = release!.Tag;
         Report("Extracting and validating ZIP...");
         var files = ValidateArchive(zip);
         Directory.CreateDirectory(staging);
@@ -198,7 +223,7 @@ public static async Task<int> RunAsync(string mode, string requestedInstallDir, 
             throw new InvalidDataException($"ZIP must contain {runtimeName} at its root.");
         files.Add("version.txt");
         files.Add(manifestName);
-        await File.WriteAllTextAsync(Path.Combine(staging, "version.txt"), release.Tag + Environment.NewLine);
+        await File.WriteAllTextAsync(Path.Combine(staging, "version.txt"), version + Environment.NewLine);
         await File.WriteAllTextAsync(Path.Combine(staging, manifestName), JsonSerializer.Serialize(new InstallManifest(files.Order(StringComparer.Ordinal)), new JsonSerializerOptions { WriteIndented = true }));
 
         Report("Installing... Close the runtime if it is running.");
@@ -265,7 +290,7 @@ static HashSet<string> ValidateArchive(string zip)
         if (!files.Contains(runtimeName)) throw new InvalidDataException($"ZIP must contain {runtimeName} at its root.");
         return files;
     }
-    catch (InvalidDataException) { throw new InvalidDataException("The downloaded file is not a valid, safe ZIP archive."); }
+    catch (InvalidDataException) { throw new InvalidDataException("The package is not a valid, safe ZIP archive."); }
 }
 
 static void EnsureSafeToReplace(string installDir, string manifestName)

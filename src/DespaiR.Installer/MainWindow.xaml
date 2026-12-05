@@ -25,9 +25,12 @@
             <TextBlock Text="Установка, обновление и запуск DespaiR Engine" Foreground="#A3A8BD" FontSize="14"/>
         </StackPanel>
         <Border Grid.Row="1" Background="#1A1D2D" CornerRadius="12" Padding="20" Margin="0,26,0,20">
-            <StackPanel><TextBlock Text="ПАПКА УСТАНОВКИ" Foreground="#A3A8BD" FontWeight="Bold" FontSize="11"/>
-                <TextBlock x:Name="LocationText" Margin="0,8,0,0" TextWrapping="Wrap" FontSize="14"/>
-            </StackPanel>
+            <DockPanel>
+                <Button x:Name="BrowseButton" DockPanel.Dock="Right" Content="Обзор…" Click="BrowseClick" Margin="12,0,0,0"/>
+                <StackPanel><TextBlock Text="ПАПКА УСТАНОВКИ" Foreground="#A3A8BD" FontWeight="Bold" FontSize="11"/>
+                    <TextBlock x:Name="LocationText" Margin="0,8,0,0" TextWrapping="Wrap" FontSize="14"/>
+                </StackPanel>
+            </DockPanel>
         </Border>
         <StackPanel Grid.Row="2">
             <TextBlock Text="СОСТОЯНИЕ" Foreground="#A3A8BD" FontWeight="Bold" FontSize="11"/>

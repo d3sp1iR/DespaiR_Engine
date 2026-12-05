@@ -27,7 +27,7 @@ The GUI and diagnostic profiles are otherwise the same application. Both are sel
 DespaiR.Installer.exe [--check | --update | --launch] [--install-dir PATH]
 ```
 
-* With no arguments (the double-click case), the graphical window offers installation/update, version checking and launching. Errors appear in the status area.
+* With no arguments, the graphical window lets you select an installation folder, install/update and launch the runtime. Put `DespaiR-Engine-win-x64.zip` beside the installer for offline installation. The chosen folder is remembered after a successful install. The current offline package contains only the M1 runtime demo, not the complete M5 Hub/Editor distribution.
 * CLI modes never prompt: `--check` reports installed and latest versions without modifying files or launching; `--update` installs or updates without launching; `--launch` launches the installed runtime without accessing the network.
 * `--install-dir PATH` overrides `%LocalAppData%\DespaiR Engine`; its `version.txt` is used instead of the default one. If this is the only flag, the installer checks, installs or updates if needed, then launches without prompting.
 * `--help` shows usage. Errors return exit code 1; success returns 0.
