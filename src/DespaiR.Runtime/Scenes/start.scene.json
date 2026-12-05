@@ -1,0 +1,7 @@
+{
+  "format": "despair.scene",
+  "version": 1,
+  "entities": [
+    { "id": "1", "position": { "x": 7, "y": 7 } }
+  ]
+}

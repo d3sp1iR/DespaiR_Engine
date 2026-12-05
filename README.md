@@ -5,7 +5,8 @@
 - `DespaiR.Core` — единые изометрическая проекция и камера.
 - `DespaiR.Graphics2D` — сетка редактора, использующая Core без собственной математики.
 - `DespaiR.Editor` — MonoGame + ImGui редактор сетки 16×16.
-- `tests/DespaiR.Core.Tests` — тесты проекции, камеры и сортировки.
+- `DespaiR.Runtime` — игровое демо M1 с героем и фиксированной симуляцией.
+- `tests/DespaiR.Core.Tests` — тесты проекции, камер, сцены, сериализации и симуляции.
 
 ## Сборка и запуск
 
@@ -13,6 +14,8 @@
 dotnet build DespaiR.sln
 dotnet test DespaiR.sln
 dotnet run --project src/DespaiR.Editor/DespaiR.Editor.csproj
+# Игровое демо M1
+dotnet run --project src/DespaiR.Runtime/DespaiR.Runtime.csproj
 ```
 
 ## M1: ядро симуляции

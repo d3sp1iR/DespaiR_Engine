@@ -38,10 +38,14 @@ public sealed class Scene
 {
     private readonly Dictionary<EntityId, Position> positions = new();
     private readonly Queue<ISceneCommand> commands = new();
+    private readonly Dictionary<EntityId, Movement> movements = new();
     private ulong nextEntityId = 1;
 
     public int EntityCount => positions.Count;
     public int PendingCommandCount => commands.Count;
+
+    internal IReadOnlyDictionary<EntityId, Position> Entities => positions;
+    public IReadOnlyCollection<EntityId> EntityIds => positions.Keys;
 
     public EntityId CreateEntity(Vector2 position = default)
     {
@@ -50,6 +54,18 @@ public sealed class Scene
         nextEntityId = unchecked(nextEntityId + 1);
         positions.Add(id, new Position(position));
         return id;
+    }
+
+    internal void AddLoadedEntity(EntityId entity, Vector2 position)
+    {
+        if (!entity.IsValid || positions.ContainsKey(entity))
+            throw new InvalidOperationException($"Entity {entity} cannot be loaded.");
+        positions.Add(entity, new Position(position));
+        if (entity.Value >= nextEntityId)
+        {
+            nextEntityId = unchecked(entity.Value + 1);
+            if (nextEntityId == 0) nextEntityId = 0;
+        }
     }
 
     public bool DestroyEntity(EntityId entity) => positions.Remove(entity);
@@ -70,6 +86,16 @@ public sealed class Scene
         positions[entity] = new Position(position);
     }
 
+    public void MoveTowards(EntityId entity, Vector2 target, float speed)
+    {
+        EnsureEntity(entity);
+        if (!float.IsFinite(speed) || speed <= 0) throw new ArgumentOutOfRangeException(nameof(speed));
+        if (!float.IsFinite(target.X) || !float.IsFinite(target.Y)) throw new ArgumentException("Target must be finite.", nameof(target));
+        movements[entity] = new Movement(target, speed);
+    }
+
+    public bool IsMoving(EntityId entity) => movements.ContainsKey(entity);
+
     public void Enqueue(ISceneCommand command) => commands.Enqueue(command ?? throw new ArgumentNullException(nameof(command)));
 
     public void QueueCommand(ISceneCommand command) => Enqueue(command);
@@ -81,6 +107,27 @@ public sealed class Scene
         var count = commands.Count;
         for (var i = 0; i < count; i++)
             commands.Dequeue().Execute(this, elapsed);
+
+        foreach (var (entity, movement) in movements.ToArray())
+        {
+            if (!positions.TryGetValue(entity, out var position))
+            {
+                movements.Remove(entity);
+                continue;
+            }
+
+            var distance = movement.Target - position.Value;
+            var step = movement.Speed * (float)elapsed.TotalSeconds;
+            if (distance.LengthSquared() <= step * step)
+            {
+                positions[entity] = new Position(movement.Target);
+                movements.Remove(entity);
+            }
+            else if (step > 0)
+            {
+                positions[entity] = new Position(position.Value + Vector2.Normalize(distance) * step);
+            }
+        }
     }
 
     public void Step(TimeSpan elapsed) => Simulate(elapsed);
@@ -96,4 +143,6 @@ public sealed class Scene
         if (!positions.ContainsKey(entity))
             throw new KeyNotFoundException($"Entity {entity} does not exist.");
     }
+
+    private readonly record struct Movement(Vector2 Target, float Speed);
 }
