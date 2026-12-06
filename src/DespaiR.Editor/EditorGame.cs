@@ -104,7 +104,7 @@ internal sealed class EditorGame : Game
                 camera.ZoomAt(Math.Clamp(camera.Zoom * MathF.Pow(1.15f, wheelDelta / 120f), 0.25f, 4f), mousePosition);
             hovered = overUi ? null : grid.ScreenToGrid(mousePosition, camera);
 
-            if (!overUi && mouse.LeftButton == ButtonState.Pressed && hovered is { } paintCell)
+            if (!overUi && mouse.LeftButton == ButtonState.Pressed && hovered is { } paintCell && HitEntity(mousePosition) is null)
             {
                 if (previousMouse.LeftButton == ButtonState.Released) stroke.Clear();
                 stroke.Add((paintCell.X, paintCell.Y, selectedTile));
