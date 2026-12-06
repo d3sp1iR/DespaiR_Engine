@@ -4,16 +4,20 @@ public enum InstallerComponent
 {
     Hub,
     Editor,
-    Runtime
+    Runtime,
+    Sample,
+    Symbols
 }
 
-public sealed record ComponentSelection(bool Hub = true, bool Editor = true, bool Runtime = true)
+public sealed record ComponentSelection(bool Hub = true, bool Editor = true, bool Runtime = true, bool Sample = false, bool Symbols = false)
 {
     public bool Includes(InstallerComponent component) => component switch
     {
         InstallerComponent.Hub => Hub,
         InstallerComponent.Editor => Editor,
         InstallerComponent.Runtime => Runtime,
+        InstallerComponent.Sample => Sample,
+        InstallerComponent.Symbols => Symbols,
         _ => false
     };
 }

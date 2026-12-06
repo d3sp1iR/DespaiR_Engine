@@ -3,29 +3,30 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              StartupUri="MainWindow.xaml">
     <Application.Resources>
-        <SolidColorBrush x:Key="Graphite" Color="#17191D" />
-        <SolidColorBrush x:Key="Panel" Color="#22252B" />
-        <SolidColorBrush x:Key="PanelRaised" Color="#2C3037" />
+        <SolidColorBrush x:Key="Graphite" Color="#151517" />
+        <SolidColorBrush x:Key="Panel" Color="#1D1D1F" />
+        <SolidColorBrush x:Key="PanelRaised" Color="#28282A" />
         <SolidColorBrush x:Key="TextPrimary" Color="#F2F1EF" />
         <SolidColorBrush x:Key="TextMuted" Color="#A9A9AA" />
-        <SolidColorBrush x:Key="Accent" Color="#D64045" />
+        <SolidColorBrush x:Key="Accent" Color="#BD342D" />
         <SolidColorBrush x:Key="AccentDark" Color="#9D2E34" />
         <Style TargetType="Button">
             <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
             <Setter Property="Background" Value="{StaticResource PanelRaised}" />
             <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="Padding" Value="16,10" />
-            <Setter Property="Margin" Value="0,0,10,0" />
+            <Setter Property="Padding" Value="13,8" />
+            <Setter Property="Margin" Value="0,0,8,6" />
             <Setter Property="FontSize" Value="14" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Template">
                 <Setter.Value><ControlTemplate TargetType="Button">
                     <Border x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="5" Padding="{TemplateBinding Padding}">
-                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" />
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Opacity" Value="0.82" /></Trigger>
-                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource Accent}" /><Setter TargetName="Surface" Property="BorderThickness" Value="2" /></Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource TextPrimary}" /><Setter TargetName="Surface" Property="BorderThickness" Value="2" /></Trigger>
                         <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Surface" Property="Opacity" Value="0.4" /></Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate></Setter.Value>

@@ -1,96 +1,109 @@
 using System.IO;
 using System.Text.Json;
-using System.Text.Json.Serialization;
+using System.Text.Json.Nodes;
 
 namespace DespaiR.Hub;
 
-public sealed record HubProject(string Path, string Name, string EngineVersion, DateTime? LastOpened)
+public sealed record HubProject(string Path, string Name, string? EngineVersion, DateTime? LastOpened, string? Cover = null, string? Banner = null)
 {
-    public string LastOpenedText => LastOpened is null ? "Не открывался" : LastOpened.Value.ToLocalTime().ToString("dd.MM.yyyy HH:mm");
+    public string LastOpenedText => LastOpened is null ? "Ещё не открывался" : LastOpened.Value.ToLocalTime().ToString("dd.MM.yyyy HH:mm");
+    public string? CoverPath => ImagePath(Cover ?? Banner);
+    public string? BannerPath => ImagePath(Banner ?? Cover);
+
+    private string? ImagePath(string? relative)
+    {
+        if (string.IsNullOrWhiteSpace(relative) || System.IO.Path.IsPathRooted(relative)) return null;
+        return relative.Split('/', '\\').Contains("..") ? null : System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Path)!, relative);
+    }
 }
 
 public sealed class ProjectLibrary
 {
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
-    private static string SettingsPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DespaiR Hub", "settings.json");
+    internal static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
+    internal static string Profile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DespaiR Hub");
+    private static string SettingsPath => Path.Combine(Profile, "settings.json");
 
-    public List<HubProject> Projects { get; private set; } = [];
+    public HubSettings Settings { get; private set; } = new([]);
+    public List<HubProject> Projects => Settings.Projects;
 
     public void Load()
     {
+        if (File.Exists(SettingsPath))
+            Settings = JsonSerializer.Deserialize<HubSettings>(File.ReadAllText(SettingsPath), JsonOptions) ?? new([]);
+    }
+
+    public HubProject Add(string path, HubProject? moved = null)
+    {
+        var project = Read(path);
+        var previous = Projects.Find(p => PathsEqual(p.Path, project.Path));
+        project = project with { LastOpened = previous?.LastOpened ?? moved?.LastOpened };
+        Projects.RemoveAll(p => PathsEqual(p.Path, project.Path) || p == moved);
+        Projects.Add(project);
+        Save();
+        return project;
+    }
+
+    public HubProject Create(string folder, string name, string engineVersion, bool isometric, string? image)
+    {
+        var destination = Path.GetFullPath(folder);
+        if (!IsEmptyOrMissing(destination)) throw new IOException("Папка проекта уже занята.");
+        var parent = Path.GetDirectoryName(destination) ?? throw new IOException("Выберите отдельную папку для проекта.");
+        Directory.CreateDirectory(parent);
+        var stage = Path.Combine(parent, ".despair-project-" + Guid.NewGuid().ToString("N"));
         try
         {
-            if (File.Exists(SettingsPath))
-                Projects = JsonSerializer.Deserialize<HubSettings>(File.ReadAllText(SettingsPath), JsonOptions)?.Projects ?? [];
+            Directory.CreateDirectory(Path.Combine(stage, "Scenes"));
+            const string scene = "Scenes/start.scene.json";
+            var entities = isometric ? """[{ "id": "1", "position": { "x": 7, "y": 7 } }]""" : "[]";
+            File.WriteAllText(Path.Combine(stage, scene), $$"""{"format":"despair.scene","version":1,"entities":{{entities}}}""");
+            var document = JsonSerializer.SerializeToNode(new { format = "despair.project", version = 1, name, engineVersion, startScene = scene })!.AsObject();
+            if (image is not null) document["cover"] = CopyCover(stage, image);
+            File.WriteAllText(Path.Combine(stage, "project.json"), document.ToJsonString(JsonOptions));
+            if (Directory.Exists(destination)) Directory.Delete(destination);
+            Directory.Move(stage, destination);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException) { Projects = []; }
+        finally
+        {
+            if (Directory.Exists(stage)) Directory.Delete(stage, true);
+        }
+        return Add(destination);
     }
 
-    public void Add(string projectJsonPath)
+    public HubProject ChangeProject(HubProject project, string property, string value)
     {
-        var fullPath = NormalizeProjectPath(projectJsonPath);
-        var metadata = ReadMetadata(fullPath);
-        Projects.RemoveAll(p => PathsEqual(p.Path, fullPath));
-        Projects.Add(new HubProject(fullPath, metadata.Name, metadata.EngineVersion, null));
-        Save();
-    }
-
-    public void AddCreated(string folder, string name, string engineVersion)
-    {
-        var projectPath = Path.Combine(Path.GetFullPath(folder), "project.json");
-        WriteProject(projectPath, name, engineVersion);
-        Add(projectPath);
+        var document = JsonNode.Parse(File.ReadAllText(project.Path))!.AsObject();
+        document[property] = property == "cover" ? CopyCover(Path.GetDirectoryName(project.Path)!, value) : value;
+        WriteAtomic(project.Path, document.ToJsonString(JsonOptions));
+        return Add(project.Path);
     }
 
     public void MarkOpened(HubProject project)
     {
-        Projects = Projects.Select(p => PathsEqual(p.Path, project.Path) ? p with { LastOpened = DateTime.UtcNow } : p).ToList();
-        Save();
+        var index = Projects.FindIndex(p => PathsEqual(p.Path, project.Path));
+        if (index >= 0)
+        {
+            Projects[index] = project with { LastOpened = DateTime.UtcNow };
+            Save();
+        }
     }
 
     public void Remove(HubProject project)
     {
-        Projects.RemoveAll(p => PathsEqual(p.Path, project.Path));
+        Projects.Remove(project);
         Save();
     }
 
-    public static (string Name, string EngineVersion) ReadMetadata(string path)
+    public static HubProject Read(string path)
     {
-        using var document = JsonDocument.Parse(File.ReadAllText(path));
-        if (document.RootElement.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Корень project.json должен быть объектом.");
+        var full = Path.GetFullPath(Directory.Exists(path) ? Path.Combine(path, "project.json") : path);
+        if (!string.Equals(Path.GetFileName(full), "project.json", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Выберите папку проекта или файл project.json.");
+        using var document = JsonDocument.Parse(File.ReadAllText(full));
         var root = document.RootElement;
-        var name = ReadString(root, "name") ?? Path.GetFileName(Path.GetDirectoryName(path) ?? path);
-        var engine = ReadString(root, "engineVersion") ?? "Не указана";
-        if (string.IsNullOrWhiteSpace(name)) throw new InvalidDataException("В project.json не указано имя проекта.");
-        return (name, engine);
-    }
-
-    public static bool IsEmptyOrMissing(string folder)
-    {
-        if (!Directory.Exists(folder)) return true;
-        return !Directory.EnumerateFileSystemEntries(folder).Any();
-    }
-
-    private static void WriteProject(string path, string name, string engineVersion)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var json = JsonSerializer.Serialize(new { format = "despair.project", version = 1, name, engineVersion, startScene = "Scenes/start.scene.json" }, JsonOptions);
-        File.WriteAllText(path, json);
-    }
-
-    private void Save()
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
-        var temp = SettingsPath + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(new HubSettings(Projects), JsonOptions));
-        File.Move(temp, SettingsPath, true);
-    }
-
-    private static string NormalizeProjectPath(string path)
-    {
-        var full = Path.GetFullPath(path);
-        if (!File.Exists(full)) throw new FileNotFoundException("project.json не найден.", full);
-        return full;
+        if (root.ValueKind != JsonValueKind.Object) throw new InvalidDataException("project.json должен содержать объект.");
+        var name = ReadString(root, "name") ?? Path.GetFileName(Path.GetDirectoryName(full))!;
+        var version = ReadString(root, "engineVersion");
+        return new(full, name, version == "Не указана" ? null : version, null, ReadString(root, "cover"), ReadString(root, "banner"));
     }
 
     private static string? ReadString(JsonElement root, string property)
@@ -101,6 +114,42 @@ public sealed class ProjectLibrary
         return null;
     }
 
-    private static bool PathsEqual(string left, string right) => string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(left)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(right)), StringComparison.OrdinalIgnoreCase);
-    private sealed record HubSettings(List<HubProject> Projects);
+    private static string CopyCover(string folder, string image)
+    {
+        var name = "cover-" + Guid.NewGuid().ToString("N") + Path.GetExtension(image).ToLowerInvariant();
+        File.Copy(image, Path.Combine(folder, name));
+        return name;
+    }
+
+    private static bool IsEmptyOrMissing(string folder) => !File.Exists(folder) &&
+        (!Directory.Exists(folder) || !Directory.EnumerateFileSystemEntries(folder).Any());
+
+    public void Save()
+    {
+        Directory.CreateDirectory(Profile);
+        WriteAtomic(SettingsPath, JsonSerializer.Serialize(Settings, JsonOptions));
+    }
+
+    private static void WriteAtomic(string path, string content)
+    {
+        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(temporary, content);
+            File.Move(temporary, path, true);
+        }
+        finally { File.Delete(temporary); }
+    }
+
+    public static bool PathsEqual(string left, string right) => string.Equals(Path.GetFullPath(left), Path.GetFullPath(right), StringComparison.OrdinalIgnoreCase);
+}
+
+public sealed record HubSettings(List<HubProject> Projects)
+{
+    public bool Tiles { get; set; }
+    public bool SortByName { get; set; }
+    public string? DefaultVersion { get; set; }
+    public string? ProjectsDirectory { get; set; }
+    public string? InstallDirectory { get; set; }
+    public string? ExternalEditor { get; set; }
 }

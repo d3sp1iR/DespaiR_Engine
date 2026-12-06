@@ -5,7 +5,6 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Net.Http;
-using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -31,10 +30,11 @@ static class Program
             try { var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose }; return app.Run(new MainWindow()); }
             catch (Exception ex) { MessageBox.Show(ex.ToString(), "DespaiR Engine Installer", MessageBoxButton.OK, MessageBoxImage.Error); return 1; }
         }
-        AttachConsole(-1);
+        if (!Console.IsOutputRedirected) AttachConsole(-1);
+        Console.OutputEncoding = System.Text.Encoding.UTF8;
         try
         {
-            string? mode = null, dir = DefaultDirectory;
+            string? mode = null, dir = DefaultDirectory, package = null, expectedVersion = null;
             var selection = new ComponentSelection(); bool shortcut = true;
             for (int i = 0; i < args.Length; i++)
             {
@@ -48,15 +48,17 @@ static class Program
                         mode = "--uninstall-version:" + args[i]; break;
                     case "--install-dir": if (++i >= args.Length || args[i].StartsWith("--")) throw new ArgumentException("--install-dir requires a path."); dir = args[i]; break;
                     case "--components": if (++i >= args.Length) throw new ArgumentException("--components requires hub,editor,runtime."); selection = ParseComponents(args[i]); break;
+                    case "--package": if (++i >= args.Length) throw new ArgumentException("Укажите путь к ZIP."); package = args[i]; break;
+                    case "--expect-version": if (++i >= args.Length) throw new ArgumentException("Укажите версию."); expectedVersion = args[i]; break;
                     case "--no-shortcut": shortcut = false; break;
                     case "--help" or "-h": PrintUsage(); return 0;
                     default: throw new ArgumentException($"Unknown argument: {args[i]}");
                 }
             }
             using var cancel = new CancellationTokenSource(); Console.CancelKeyPress += (_, e) => { e.Cancel = true; cancel.Cancel(); };
-            return RunAsync(mode ?? "default", dir!, selection, shortcut, null, cancel.Token).GetAwaiter().GetResult();
+            return RunAsync(mode ?? "default", dir!, selection, shortcut, null, cancel.Token, package, expectedVersion).GetAwaiter().GetResult();
         }
-        catch (Exception ex) when (IsHandled(ex)) { Console.Error.WriteLine("Error: " + ex.Message); return 1; }
+        catch (Exception ex) when (IsHandled(ex)) { Console.Error.WriteLine("Ошибка: " + ex.Message); return 1; }
     }
 
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool AttachConsole(int processId);
@@ -64,162 +66,235 @@ static class Program
     public static async Task<int> RunAsync(string mode, string requestedInstallDir, Action<string>? progress = null) =>
         await RunAsync(mode, requestedInstallDir, new ComponentSelection(), true, progress, CancellationToken.None);
 
-    public static async Task<int> RunAsync(string mode, string requestedInstallDir, ComponentSelection selection, bool shortcut, Action<string>? progress, CancellationToken cancellationToken)
+    public static Task<int> RunAsync(string mode, string requestedInstallDir, ComponentSelection selection, bool shortcut, Action<string>? progress, CancellationToken cancellationToken,
+        string? packagePath = null, string? expectedVersion = null) =>
+        Task.Run(() => Run(mode, requestedInstallDir, selection, shortcut, progress, cancellationToken, packagePath, expectedVersion), cancellationToken);
+
+    private static int Run(string mode, string requestedInstallDir, ComponentSelection selection, bool shortcut, Action<string>? progress, CancellationToken token,
+        string? packagePath, string? expectedVersion)
     {
+        if (RuntimeInformation.OSArchitecture != Architecture.X64) throw new InvalidOperationException("Пакет предназначен для Windows x64.");
         string installDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(requestedInstallDir));
-        if (Path.GetDirectoryName(installDir) is null) throw new ArgumentException("The installation directory cannot be a drive root.");
-        void Report(string s) { progress?.Invoke(s); if (progress is null) Console.WriteLine(s); }
+        if (Path.GetDirectoryName(installDir) is null) throw new ArgumentException("Выберите отдельную папку установки.");
+        void Report(string message) { if (progress is null) Console.WriteLine(message); else progress(message); }
         installDir = ResolveInstallDirectory(installDir, mode, Report);
-        Report($"DespaiR Engine installer\nInstallation: {installDir}");
-        using var mutex = new Mutex(false, "Local\\DespaiR.Engine.Installer." + Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(installDir))));
-        if (!mutex.WaitOne(TimeSpan.Zero)) throw new InvalidOperationException("Another installer operation is already running for this installation.");
+        using var mutex = new Mutex(false, "Local\\DespaiR.Engine.Installer." + Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(installDir.ToUpperInvariant()))));
+        bool acquired;
+        try { acquired = mutex.WaitOne(0); }
+        catch (AbandonedMutexException) { acquired = true; }
+        if (!acquired) throw new InvalidOperationException("Для этой папки уже выполняется операция Setup.");
         try
         {
             if (mode == "--launch") { LaunchHub(installDir); return 0; }
             if (mode == "--uninstall") { Uninstall(installDir, Report); return 0; }
             if (mode == "--uninstall-hub") { UninstallHub(installDir, Report); return 0; }
-            if (mode?.StartsWith("--uninstall-version:", StringComparison.Ordinal) == true) { UninstallVersion(installDir, mode[20..], Report); return 0; }
+            if (mode.StartsWith("--uninstall-version:", StringComparison.Ordinal)) { UninstallVersion(installDir, mode[20..], Report); return 0; }
             if (mode == "--check") { ReportInstalled(installDir, Report); return 0; }
+            if (!selection.Hub && !selection.Editor && !selection.Runtime) throw new InvalidOperationException("Выберите хотя бы один компонент.");
+            string zip = packagePath ?? LocalPackagePath;
+            if (!File.Exists(zip)) throw new FileNotFoundException("Выберите автономный ZIP или положите " + AssetName + " рядом с Setup.", zip);
             EnsureWritable(installDir);
-            string zip = await AcquirePackageAsync(Report, cancellationToken);
-            try { await InstallPackageAsync(zip, installDir, selection, shortcut, Report, cancellationToken); }
-            finally { TryDelete(zip, false); }
+            InstallPackage(zip, installDir, selection, shortcut, expectedVersion, Report, token);
             if (mode == "default") LaunchHub(installDir);
             return 0;
         }
         finally { mutex.ReleaseMutex(); }
     }
 
-    static async Task<string> AcquirePackageAsync(Action<string> report, CancellationToken token)
+    internal static string LocalPackagePath => Path.Combine(AppContext.BaseDirectory, AssetName);
+
+    internal static (string Version, long Size) InspectPackage(string zip, ComponentSelection selection)
     {
-        string local = Path.Combine(AppContext.BaseDirectory, AssetName);
-        string temp = Path.Combine(Path.GetTempPath(), "despair-" + Guid.NewGuid().ToString("N") + ".zip");
-        if (File.Exists(local)) { report("Using local package: " + local); File.Copy(local, temp); return temp; }
-        report("Checking GitHub for a release package...");
-        using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("DespaiR-Installer/2.0"); client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
-        using var response = await client.GetAsync("https://api.github.com/repos/d3sp1iR/DespaiR_Engine/releases/latest", token);
-        if (!response.IsSuccessStatusCode) throw new HttpRequestException("GitHub is unavailable or private; place " + AssetName + " next to Setup for local installation.", null, response.StatusCode);
-        using var json = JsonDocument.Parse(await response.Content.ReadAsStreamAsync(token));
-        string? url = json.RootElement.GetProperty("assets").EnumerateArray().Where(a => a.GetProperty("name").GetString() == AssetName).Select(a => a.GetProperty("browser_download_url").GetString()).FirstOrDefault();
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps) throw new InvalidDataException("The release does not contain a valid HTTPS package asset.");
-        report("Downloading package..."); using var package = await client.GetStreamAsync(uri, token); await using var output = File.Create(temp); await package.CopyToAsync(output, token); return temp;
+        using var archive = ZipFile.OpenRead(zip);
+        var package = ReadPackage(archive);
+        selection = selection with { Sample = selection.Sample && package.Components.Any(file => file.Path.StartsWith("Sample/")) };
+        var size = package.Components.Where(file => TargetPath(file.Path, package.Version, selection) is not null).Sum(file => file.Size);
+        return (package.Version, size);
     }
 
-    static async Task InstallPackageAsync(string zip, string installDir, ComponentSelection selection, bool shortcut, Action<string> report, CancellationToken token)
+    private sealed record PackageFile(string Path, long Size, string Sha256);
+    private sealed record Package(string Product, string Version, string Os, string Architecture, string Entrypoint, PackageFile[] Components);
+
+    private static Package ReadPackage(ZipArchive archive)
     {
-        report("Validating package and SHA-256...");
-        string packageHash; await using (var stream = File.OpenRead(zip)) packageHash = Convert.ToHexString(await SHA256.HashDataAsync(stream, token)).ToLowerInvariant();
-        using var archive = ZipFile.OpenRead(zip); var entries = ValidateArchive(archive);
-        token.ThrowIfCancellationRequested();
-        string version = ReadPackageVersion(archive) ?? "package-" + packageHash[..12];
-        if (!IsSafeVersion(version)) throw new InvalidDataException("Package version contains unsupported path characters.");
-        string parent = Path.GetDirectoryName(installDir)!; Directory.CreateDirectory(parent); CheckFreeSpace(parent, archive.Entries.Sum(e => Math.Max(0, e.Length)) * 2);
-        string staging = Path.Combine(parent, ".despair-stage-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(staging);
+        using var input = (archive.GetEntry("distribution-manifest.json") ?? throw new InvalidDataException("В ZIP нет манифеста поставки.")).Open();
+        var package = JsonSerializer.Deserialize<Package>(input, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+        if (package is null || package.Product != "DespaiR Engine" || package.Os != "windows" || package.Architecture != "x64" ||
+            package.Entrypoint != HubName || !IsSafeVersion(package.Version) || package.Components is null)
+            throw new InvalidDataException("Манифест пакета Windows x64 некорректен.");
+        var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in package.Components)
+        {
+            if (!SafeRelativePath(file.Path) || !files.Add(file.Path) || file.Size < 0 ||
+                file.Sha256 is not { Length: 64 } || !file.Sha256.All(Uri.IsHexDigit) ||
+                TargetPath(file.Path, package.Version, new(Sample: true, Symbols: true)) is null)
+                throw new InvalidDataException("Манифест содержит недопустимую запись: " + file.Path);
+        }
+        var entries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in archive.Entries)
+            if (!SafeRelativePath(entry.FullName) || !entries.Add(entry.FullName))
+                throw new InvalidDataException("ZIP содержит недопустимый или повторный путь: " + entry.FullName);
+        if (!entries.SetEquals(files.Concat(["version.txt", "distribution-manifest.json"])) ||
+            !new[] { HubName, EditorName, RuntimeName }.All(files.Contains))
+            throw new InvalidDataException("Состав ZIP не совпадает с манифестом.");
+        return package;
+    }
+
+    private static bool IsSafeVersion(string? value) => value is { Length: > 0 and <= 80 } &&
+        char.IsAsciiLetterOrDigit(value[0]) && !value.EndsWith('.') && value.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '.' or '-' or '_' or '+');
+
+    private static bool SafeRelativePath(string? path) => !string.IsNullOrWhiteSpace(path) &&
+        path.Split('/').All(part => part.Length > 0 && !part.EndsWith('.') && !part.EndsWith(' ') &&
+            part.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 && !part.Contains('\\'));
+
+    private static string? TargetPath(string path, string version, ComponentSelection selection)
+    {
+        if (path.StartsWith("Sample/", StringComparison.Ordinal))
+            return selection.Sample ? path : null;
+        if (path.EndsWith(".pdb", StringComparison.OrdinalIgnoreCase) && !selection.Symbols) return null;
+        string engine = $"Engines/{version}/win-x64/";
+        foreach (var (component, launcher, target, enabled) in new[]
+        {
+            ("Hub/", HubName, "Hub/", selection.Hub),
+            ("Editor/", EditorName, engine, selection.Editor),
+            ("Runtime/", RuntimeName, engine, selection.Runtime)
+        })
+        {
+            if (path == launcher) return enabled ? target + launcher : null;
+            if (path.StartsWith(component, StringComparison.Ordinal)) return enabled ? target + path[component.Length..] : null;
+        }
+        return null;
+    }
+
+    private static void InstallPackage(string zip, string dir, ComponentSelection selection, bool shortcut, string? expectedVersion, Action<string> report, CancellationToken token)
+    {
+        report("Проверка состава и версии пакета…");
+        using var source = File.OpenRead(zip);
+        using var archive = new ZipArchive(source, ZipArchiveMode.Read, true);
+        var package = ReadPackage(archive);
+        if (expectedVersion is not null && !string.Equals(expectedVersion, package.Version, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"Для восстановления нужна версия {expectedVersion}. В пакете {package.Version}.");
+
+        var existing = TryReadManifest(dir);
+        var managed = new HashSet<string>(existing?.Files ?? [], StringComparer.OrdinalIgnoreCase);
+        var targets = new Dictionary<string, PackageFile>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in package.Components)
+        {
+            var target = TargetPath(file.Path, package.Version, selection);
+            if (target is null) continue;
+            if (targets.TryGetValue(target, out var previous) && !string.Equals(previous.Sha256, file.Sha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"Компоненты содержат разные версии файла {target}.");
+            targets[target] = file;
+        }
+
+        var parent = Path.GetDirectoryName(dir)!;
+        CheckFreeSpace(parent, targets.Values.Sum(file => file.Size) + new FileInfo(Environment.ProcessPath!).Length);
+        var work = Path.Combine(parent, ".despair-stage-" + Guid.NewGuid().ToString("N"));
+        var content = Path.Combine(work, "content");
+        Directory.CreateDirectory(content);
         try
         {
-            ZipFile.ExtractToDirectory(zip, staging); token.ThrowIfCancellationRequested();
-            string hub = Path.Combine(staging, "Hub"), engine = Path.Combine(staging, "Engines", version, "win-x64"); Directory.CreateDirectory(hub); Directory.CreateDirectory(engine);
-            MoveComponentFiles(staging, hub, engine, selection);
-            if (selection.Hub && !File.Exists(Path.Combine(hub, HubName)))
-                throw new InvalidDataException($"The selected package does not contain {HubName} after extraction. Ensure the matching M5 ZIP is beside Setup and that Hub is selected.");
-            if (selection.Editor && !File.Exists(Path.Combine(engine, EditorName))) throw new InvalidDataException("The selected package does not contain DespaiR.Editor.exe.");
-            if (selection.Runtime && !File.Exists(Path.Combine(engine, RuntimeName))) throw new InvalidDataException("The selected package does not contain DespaiR.Runtime.exe.");
-            var files = Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(staging, f).Replace(Path.DirectorySeparatorChar, '/')).Order(StringComparer.Ordinal).ToArray();
-            await File.WriteAllTextAsync(Path.Combine(staging, "version.txt"), version + Environment.NewLine, token);
-            var currentManifest = new InstallManifest(version, "win-x64", Enum.GetValues<InstallerComponent>().Where(selection.Includes).Select(x => x.ToString()).ToArray(), files, packageHash);
-            var existingManifest = TryReadManifest(installDir);
-            var manifest = InstallManifest.Merge(existingManifest, currentManifest);
-            await File.WriteAllTextAsync(Path.Combine(staging, ManifestName), JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }), token);
-            EnsureSafeToReplace(installDir);
-            if (Directory.Exists(installDir))
+            report("Проверка SHA-256 и распаковка компонентов…");
+            foreach (var (target, file) in targets)
             {
-                // Merge into the managed root rather than replacing it. Existing
-                // Engines/<version>/win-x64 directories remain available side by side.
-                CopyDirectory(staging, installDir);
-                TryDelete(staging, true);
+                token.ThrowIfCancellationRequested();
+                var entry = archive.GetEntry(file.Path) ?? throw new InvalidDataException("В ZIP отсутствует " + file.Path);
+                if (entry.Length != file.Size) throw new InvalidDataException("Размер не совпадает: " + file.Path);
+                var output = Path.Combine(content, target);
+                Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+                using (var stream = entry.Open())
+                using (var destination = File.Create(output))
+                    stream.CopyToAsync(destination, token).GetAwaiter().GetResult();
+                using var extracted = File.OpenRead(output);
+                var hash = SHA256.HashDataAsync(extracted, token).AsTask().GetAwaiter().GetResult();
+                if (!Convert.ToHexString(hash).Equals(file.Sha256, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Контрольная сумма не совпадает: " + file.Path);
             }
-            else Directory.Move(staging, installDir);
-            RegisterInstalledApplication(installDir);
-            report($"Installed {version} (package SHA-256 {packageHash}).");
-            if (shortcut) CreateShortcut(Path.Combine(installDir, "Hub", HubName), installDir, report);
-        }
-        finally { TryDelete(staging, true); }
-    }
 
-    static void MoveComponentFiles(string staging, string hub, string engine, ComponentSelection selected)
-    {
-        string[] all = Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories).Where(f => !f.StartsWith(hub, StringComparison.OrdinalIgnoreCase) && !f.StartsWith(Path.Combine(staging, "Engines"), StringComparison.OrdinalIgnoreCase)).ToArray();
-        foreach (string file in all)
-        {
-            string name = Path.GetFileName(file); InstallerComponent? component = name.Equals(HubName, StringComparison.OrdinalIgnoreCase) ? InstallerComponent.Hub : name.Equals(EditorName, StringComparison.OrdinalIgnoreCase) ? InstallerComponent.Editor : name.Equals(RuntimeName, StringComparison.OrdinalIgnoreCase) ? InstallerComponent.Runtime : null;
-            string targetRoot = component == InstallerComponent.Hub ? hub : engine;
-            string relative = Path.GetRelativePath(staging, file);
-            if (component is not null)
+            var files = targets.Keys.Where(path => !path.StartsWith("Sample/", StringComparison.Ordinal)).ToList();
+            const string setup = "Setup/DespaiR.Installer.exe";
+            if (!File.Exists(Path.Combine(dir, setup)) || !Path.GetFullPath(Environment.ProcessPath!).Equals(Path.GetFullPath(Path.Combine(dir, setup)), StringComparison.OrdinalIgnoreCase))
             {
-                if (selected.Includes(component.Value)) { string target = Path.Combine(targetRoot, relative); Directory.CreateDirectory(Path.GetDirectoryName(target)!); File.Move(file, target, true); }
-                else File.Delete(file);
+                Directory.CreateDirectory(Path.Combine(content, "Setup"));
+                File.Copy(Environment.ProcessPath!, Path.Combine(content, setup));
+                files.Add(setup);
             }
-            else
+
+            var modules = Enum.GetValues<InstallerComponent>().Where(selection.Includes)
+                .Where(x => x != InstallerComponent.Sample || targets.Keys.Any(path => path.StartsWith("Sample/", StringComparison.Ordinal)))
+                .Where(x => x != InstallerComponent.Symbols || targets.Keys.Any(path => path.EndsWith(".pdb", StringComparison.OrdinalIgnoreCase)))
+                .Select(x => x.ToString()).ToArray();
+            source.Position = 0;
+            var digest = Convert.ToHexString(SHA256.HashDataAsync(source, token).AsTask().GetAwaiter().GetResult()).ToLowerInvariant();
+            var manifest = InstallManifest.Merge(existing, new(package.Version, "win-x64", modules, files, digest));
+            File.WriteAllText(Path.Combine(content, "version.txt"), package.Version + Environment.NewLine);
+            File.WriteAllText(Path.Combine(content, ManifestName), JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }));
+            if (existing is not null) managed.UnionWith([ManifestName, "version.txt"]);
+            files.AddRange(["version.txt", ManifestName]);
+            foreach (var file in files)
             {
-                // Component payloads are kept under Hub/, Editor/, or Runtime/ in
-                // the flat package. Strip that staging prefix so native DesktopGL
-                // files end up beside their executable on Windows. Files at the
-                // package root are shared and copied to both launch roots.
-                string[] parts = relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                string? componentDirectory = parts.Length > 1 ? parts[0] switch
+                var target = ManagedPath(dir, file);
+                if (Directory.Exists(target) || (File.Exists(target) && !managed.Contains(file)))
+                    throw new IOException("Путь занят пользовательским файлом или папкой: " + target);
+                if (File.Exists(target))
                 {
-                    "Hub" or "Editor" or "Runtime" => parts[0],
-                    _ => null
-                } : null;
-                string componentRelative = componentDirectory is null ? relative : Path.Combine(parts.Skip(1).ToArray());
-                    string[] roots = componentDirectory switch
-                {
-                    "Hub" => selected.Hub ? [hub] : [],
-                    "Editor" => selected.Editor ? [engine] : [],
-                    "Runtime" => selected.Runtime ? [engine] : [],
-                    _ => [hub, engine]
-                };
-                foreach (string root in roots)
-                {
-                    string target = Path.Combine(root, componentRelative); Directory.CreateDirectory(Path.GetDirectoryName(target)!); File.Copy(file, target, true);
+                    using var exclusive = File.Open(target, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
                 }
-                File.Delete(file);
             }
-        }
-    }
 
-    static string? ReadPackageVersion(ZipArchive archive)
-    {
-        var entry = archive.GetEntry("version.txt");
-        if (entry is not null)
+            report("Применение изменений…");
+            token.ThrowIfCancellationRequested();
+            using var transaction = new FileTransaction(dir, Path.Combine(work, "backup"));
+            foreach (var file in files)
+            {
+                token.ThrowIfCancellationRequested();
+                transaction.Apply(file, Path.Combine(content, file));
+            }
+            token.ThrowIfCancellationRequested();
+            RegisterInstalledApplication(dir);
+            transaction.Commit();
+            string sampleSource = Path.Combine(content, "Sample");
+            string sampleTarget = Path.Combine(dir, "Projects", "Isometric Demo");
+            if (Directory.Exists(sampleSource))
+            {
+                try
+                {
+                    if (!Directory.Exists(sampleTarget))
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(sampleTarget)!);
+                        Directory.Move(sampleSource, sampleTarget);
+                    }
+                    report("Пример проекта: " + sampleTarget);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { report("Не удалось скопировать пример: " + ex.Message); }
+            }
+            if (shortcut && File.Exists(Path.Combine(dir, "Hub", HubName))) CreateShortcut(Path.Combine(dir, "Hub", HubName), dir, report);
+            report($"Установлена версия {package.Version}. Компоненты: {string.Join(", ", modules)}.\n{dir}");
+        }
+        finally
         {
-            using var reader = new StreamReader(entry.Open());
-            string version = reader.ReadToEnd().Trim();
-            if (IsSafeVersion(version)) return version;
+            if (!FileTransaction.HasBackups(Path.Combine(work, "backup"))) TryDelete(work, true);
         }
-
-        entry = archive.GetEntry("distribution-manifest.json") ?? archive.GetEntry("package-manifest.json");
-        if (entry is null) return null;
-        using var manifestReader = new StreamReader(entry.Open());
-        using var doc = JsonDocument.Parse(manifestReader.ReadToEnd());
-        if (!doc.RootElement.TryGetProperty("version", out var value)) return null;
-        string? manifestVersion = value.GetString();
-        return manifestVersion is not null && IsSafeVersion(manifestVersion) ? manifestVersion : null;
     }
 
-    static bool IsSafeVersion(string value) => !string.IsNullOrWhiteSpace(value)
-        && value.Length <= 80
-        && value.All(ch => char.IsLetterOrDigit(ch) || ch is '.' or '-' or '_' or '+');
-
-    static HashSet<string> ValidateArchive(ZipArchive archive)
+    internal static string ManagedPath(string root, string relative)
     {
-        var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var e in archive.Entries) { string p = e.FullName.Replace('\\', '/'); if (string.IsNullOrWhiteSpace(p) || p.StartsWith('/') || Path.IsPathRooted(p) || p.Split('/').Any(x => x == "..")) throw new InvalidDataException("Package contains an unsafe path."); if (p.EndsWith('/')) continue; if (!files.Add(p)) throw new InvalidDataException("Package contains duplicate files."); using var s = e.Open(); if (e.Length > 0) { using var sha = SHA256.Create(); _ = sha.ComputeHash(s); } }
-        return files;
+        if (!SafeRelativePath(relative) ||
+            !(relative.StartsWith("Hub/", StringComparison.OrdinalIgnoreCase) || relative.StartsWith("Engines/", StringComparison.OrdinalIgnoreCase) ||
+              relative == "Setup/DespaiR.Installer.exe" || relative is ManifestName or "version.txt"))
+            throw new InvalidDataException("Недопустимый путь установки: " + relative);
+        var path = root;
+        foreach (var part in relative.Split('/').Prepend(""))
+        {
+            path = Path.Combine(path, part);
+            if (File.Exists(path) || Directory.Exists(path))
+                if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("Setup не изменяет файлы через перенаправление: " + path);
+        }
+        return path;
     }
 
-    static string ResolveInstallDirectory(string requested, string mode, Action<string> report)
+    internal static string ResolveInstallDirectory(string requested, string mode, Action<string> report)
     {
         if (mode is "--launch" or "--check" or "--uninstall" or "--uninstall-hub" || mode.StartsWith("--uninstall-version:", StringComparison.Ordinal))
             return requested;
@@ -234,29 +309,8 @@ static class Program
             return nested;
         }
         if (File.Exists(Path.Combine(nested, ManifestName))) return nested;
+        if (Directory.EnumerateFileSystemEntries(requested).All(path => string.Equals(Path.GetFileName(path), "Projects", StringComparison.OrdinalIgnoreCase))) return requested;
         throw new InvalidOperationException("The selected folder contains files but is not a DespaiR installation. Choose an empty folder or an existing installation directory.");
-    }
-
-    static void EnsureSafeToReplace(string dir)
-    {
-        if (!Directory.Exists(dir)) return;
-        string path = Path.Combine(dir, ManifestName);
-        if (!File.Exists(path))
-        {
-            if (!Directory.EnumerateFileSystemEntries(dir).Any()) return;
-            throw new InvalidOperationException("Refusing to replace a directory without an installer manifest; user files are protected.");
-        }
-        InstallManifest? m; try { m = JsonSerializer.Deserialize<InstallManifest>(File.ReadAllText(path)); } catch (Exception ex) { throw new InvalidOperationException("Installation manifest is damaged; refusing to replace it.", ex); }
-        if (m is null || m.Files.Count == 0) throw new InvalidOperationException("Installation manifest is invalid.");
-        var expected = new HashSet<string>(m.Files, StringComparer.OrdinalIgnoreCase); expected.Add(ManifestName); expected.Add("version.txt");
-        foreach (var file in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories)) if (!expected.Contains(Path.GetRelativePath(dir, file).Replace(Path.DirectorySeparatorChar, '/'))) throw new InvalidOperationException("Installation contains an unlisted file; refusing to delete user data.");
-    }
-
-    static void CopyDirectory(string source, string destination)
-    {
-        Directory.CreateDirectory(destination);
-        foreach (string directory in Directory.EnumerateDirectories(source, "*", SearchOption.AllDirectories)) Directory.CreateDirectory(Path.Combine(destination, Path.GetRelativePath(source, directory)));
-        foreach (string file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories)) { string target = Path.Combine(destination, Path.GetRelativePath(source, file)); Directory.CreateDirectory(Path.GetDirectoryName(target)!); File.Copy(file, target, true); }
     }
 
     static InstallManifest? TryReadManifest(string dir)
@@ -288,7 +342,7 @@ static class Program
 
     static void UninstallVersion(string dir, string version, Action<string> report)
     {
-        if (string.IsNullOrWhiteSpace(version) || version.Contains('/') || version.Contains('\\') || version.Contains("..", StringComparison.Ordinal)) throw new ArgumentException("Invalid version.");
+        if (!IsSafeVersion(version)) throw new ArgumentException("Invalid version.");
         var manifest = TryReadManifest(dir) ?? throw new InvalidOperationException("Refusing to uninstall a directory without an installer manifest.");
         string prefix = "Engines/" + version + "/";
         var removed = manifest.Files.Where(x => x.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -301,8 +355,14 @@ static class Program
     static void WriteRemainingManifest(string dir, InstallManifest manifest, HashSet<string> removed)
     {
         var remaining = manifest.Files.Where(file => !removed.Contains(file)).ToArray();
-        var components = manifest.Components.Where(component =>
-            !removed.Any(file => file.StartsWith(component.Equals("Hub", StringComparison.OrdinalIgnoreCase) ? "Hub/" : "Engines/", StringComparison.OrdinalIgnoreCase))).ToArray();
+        var components = manifest.Components.Where(component => component switch
+        {
+            "Hub" => remaining.Contains("Hub/" + HubName, StringComparer.OrdinalIgnoreCase),
+            "Editor" => remaining.Any(file => file.EndsWith("/" + EditorName, StringComparison.OrdinalIgnoreCase)),
+            "Runtime" => remaining.Any(file => file.EndsWith("/" + RuntimeName, StringComparison.OrdinalIgnoreCase)),
+            "Symbols" => remaining.Any(file => file.EndsWith(".pdb", StringComparison.OrdinalIgnoreCase)),
+            _ => false
+        }).ToArray();
         var updated = manifest with { Files = remaining, Components = components };
         File.WriteAllText(Path.Combine(dir, ManifestName), JsonSerializer.Serialize(updated, new JsonSerializerOptions { WriteIndented = true }));
     }
@@ -311,13 +371,20 @@ static class Program
     {
         foreach (string relative in relativeFiles.Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            string file = Path.Combine(dir, relative.Replace('/', Path.DirectorySeparatorChar));
+            string file = ManagedPath(dir, relative);
             if (File.Exists(file)) File.Delete(file);
         }
-        foreach (string directory in Directory.EnumerateDirectories(dir, "*", SearchOption.AllDirectories).OrderByDescending(x => x.Length).ToArray())
-            if (!Directory.EnumerateFileSystemEntries(directory).Any()) Directory.Delete(directory);
-        if (Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir);
+        var directories = relativeFiles.SelectMany(file => ParentDirectories(dir, ManagedPath(dir, file)))
+            .Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(x => x.Length);
+        foreach (var directory in directories)
+            if (directory != dir && Directory.Exists(directory) && !Directory.EnumerateFileSystemEntries(directory).Any()) Directory.Delete(directory);
     }
+    private static IEnumerable<string> ParentDirectories(string root, string file)
+    {
+        for (var directory = Path.GetDirectoryName(file); directory is not null && directory != root; directory = Path.GetDirectoryName(directory))
+            yield return directory;
+    }
+
     static void UnregisterInstalledApplication()
     {
         if (!OperatingSystem.IsWindows()) return;
@@ -331,14 +398,18 @@ static class Program
         key?.SetValue("DisplayName", "DespaiR Engine");
         key?.SetValue("DisplayVersion", File.Exists(Path.Combine(dir, "version.txt")) ? File.ReadAllText(Path.Combine(dir, "version.txt")).Trim() : "");
         key?.SetValue("InstallLocation", dir);
-        key?.SetValue("UninstallString", $"\"{Environment.ProcessPath}\" --uninstall --install-dir \"{dir}\"");
+        string cachedSetup = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DespaiR Engine Setup", "Maintenance.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(cachedSetup)!);
+        if (!cachedSetup.Equals(Environment.ProcessPath, StringComparison.OrdinalIgnoreCase))
+            File.Copy(Path.Combine(dir, "Setup", "DespaiR.Installer.exe"), cachedSetup, true);
+        key?.SetValue("UninstallString", $"\"{cachedSetup}\" --uninstall --install-dir \"{dir}\"");
         key?.SetValue("NoModify", 1, RegistryValueKind.DWord);
         key?.SetValue("NoRepair", 1, RegistryValueKind.DWord);
     }
 
     static void ReportInstalled(string dir, Action<string> report) { string f = Path.Combine(dir, "version.txt"); report(File.Exists(f) ? "Installed: " + File.ReadAllText(f).Trim() : "No managed installation found."); }
     static void LaunchHub(string dir) { string hub = Path.Combine(dir, "Hub", HubName); if (!File.Exists(hub)) throw new FileNotFoundException("Hub not found. Install the package first.", hub); Process.Start(new ProcessStartInfo(hub) { WorkingDirectory = Path.GetDirectoryName(hub)!, UseShellExecute = true }); }
-    static void EnsureWritable(string dir) { string parent = Path.GetDirectoryName(dir)!; Directory.CreateDirectory(parent); string test = Path.Combine(parent, ".despair-write-" + Guid.NewGuid().ToString("N")); File.WriteAllText(test, ""); File.Delete(test); }
+    static void EnsureWritable(string dir) { string parent = Directory.Exists(dir) ? dir : Path.GetDirectoryName(dir)!; Directory.CreateDirectory(parent); string test = Path.Combine(parent, ".despair-write-" + Guid.NewGuid().ToString("N")); File.WriteAllText(test, ""); File.Delete(test); }
     static void CheckFreeSpace(string path, long required)
     {
         var root = Path.GetPathRoot(path);

@@ -12,5 +12,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="assets/icon.ico" />
+    <Resource Include="../../design_resources/eclipse.jpg" Link="assets/eclipse.jpg" />
   </ItemGroup>
 </Project>

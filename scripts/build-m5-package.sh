@@ -35,7 +35,7 @@ publish() {
   echo "Publishing $name ($RID)..."
   dotnet publish "$ROOT_DIR/src/$project/$project.csproj" \
     -c "$CONFIG" -r "$RID" --self-contained true \
-    -p:PublishSingleFile=false -p:DebugType=None -p:DebugSymbols=false \
+    -p:PublishSingleFile=false -p:DebugType=portable -p:DebugSymbols=true \
     -o "$out"
 }
 
@@ -51,7 +51,7 @@ dotnet publish "$ROOT_DIR/src/DespaiR.Installer/DespaiR.Installer.csproj" \
   -p:PublishProfile=win-x64-singlefile -p:DebugType=None -p:DebugSymbols=false \
   -o "$WORK_DIR/Installer"
 
-python3 - "$WORK_DIR" "$OUTPUT_DIR" "$VERSION" "$RID" "$PACKAGE_NAME" <<'PY'
+DESPAIR_REPOSITORY="$ROOT_DIR" python3 - "$WORK_DIR" "$OUTPUT_DIR" "$VERSION" "$RID" "$PACKAGE_NAME" <<'PY'
 import hashlib
 import json
 import os
@@ -91,6 +91,16 @@ for source_name, exe_name in [
         target = package_dir / (source_name / relative)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(item, target)
+
+root = Path(os.environ["DESPAIR_REPOSITORY"])
+shutil.copy2(root / "INSTALLER.md", package_dir / "Hub" / "INSTALLER.md")
+sample = package_dir / "Sample"
+(sample / "Scenes").mkdir(parents=True)
+shutil.copy2(root / "src/DespaiR.Runtime/Scenes/start.scene.json", sample / "Scenes/start.scene.json")
+(sample / "project.json").write_text(json.dumps({
+    "format": "despair.project", "version": 1, "name": "Isometric Demo",
+    "engineVersion": version, "startScene": "Scenes/start.scene.json",
+}, indent=2) + "\n", encoding="utf-8")
 
 manifest_path = package_dir / "distribution-manifest.json"
 files = []
