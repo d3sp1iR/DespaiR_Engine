@@ -1,3 +1,4 @@
+using DespaiR.Distribution;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
@@ -9,14 +10,30 @@ public partial class MainWindow : Window
 {
     private bool busy;
     private CancellationTokenSource? cancellation;
-    private string packagePath = Program.LocalPackagePath;
+    private string? packagePath;
+    private readonly bool onlineOnly;
+    private readonly ComponentSelection components;
+    private CancellationTokenSource? catalogCancellation;
+    private bool checkingCatalog;
     private string? installedDirectory;
     private static string SettingsPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DespaiR Engine Setup", "settings.json");
 
-    public MainWindow()
+    public MainWindow(string? directory = null, ComponentSelection? components = null, bool onlineOnly = false)
     {
+        this.components = components ?? new();
+        this.onlineOnly = onlineOnly;
         InitializeComponent();
-        LocationText.Text = LoadInstallDirectory() ?? Program.DefaultDirectory;
+        LocationText.Text = directory ?? LoadInstallDirectory() ?? Program.DefaultDirectory;
+        ComponentText.Text = string.Join(", ", new[] { this.components.Hub ? "Hub" : null, this.components.Editor ? "Editor" : null, this.components.Runtime ? "Runtime" : null }.OfType<string>());
+        if (onlineOnly)
+        {
+            SampleCheck.IsChecked = false;
+            ShortcutCheck.IsChecked = false;
+        }
+        if (!this.components.Editor) SampleCheck.Visibility = Visibility.Collapsed;
+        if (!this.components.Hub) ShortcutCheck.Visibility = Visibility.Collapsed;
+        if (packagePath is null) Loaded += async (_, _) => await LoadOnline();
+        Closed += (_, _) => catalogCancellation?.Cancel();
         var art = new Uri("pack://application:,,,/assets/eclipse.jpg");
         if (Application.GetResourceStream(art) is not null) Artwork.Source = new System.Windows.Media.Imaging.BitmapImage(art);
         Closing += (_, e) => { if (busy) { e.Cancel = true; ConfirmCancel(); } };
@@ -33,16 +50,66 @@ public partial class MainWindow : Window
     private void PackageClick(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFileDialog { Title = "Выберите автономный пакет DespaiR", Filter = "Автономный пакет|*.zip", CheckFileExists = true };
-        if (dialog.ShowDialog(this) == true) { packagePath = dialog.FileName; PreviewPackage(); }
+        if (dialog.ShowDialog(this) == true)
+        {
+            catalogCancellation?.Cancel();
+            packagePath = dialog.FileName;
+            ReleaseChoices.Visibility = ReleaseNotes.Visibility = Visibility.Collapsed;
+            PreviewPackage();
+        }
     }
 
-    private ComponentSelection Selection => new(Sample: SampleCheck.IsChecked == true, Symbols: SymbolsCheck.IsChecked == true);
+    private async void OnlineClick(object sender, RoutedEventArgs e) => await LoadOnline();
+
+    private async Task LoadOnline()
+    {
+        if (busy) return;
+        catalogCancellation?.Cancel();
+        using var request = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        catalogCancellation = request;
+        packagePath = null;
+        checkingCatalog = true;
+        ReleaseChoices.Visibility = ReleaseNotes.Visibility = Visibility.Collapsed;
+        ReleaseChoices.ItemsSource = null;
+        PreviewPackage();
+        try
+        {
+            using var catalog = new OnlineReleases();
+            var releases = await catalog.ListAsync(request.Token);
+            if (!ReferenceEquals(catalogCancellation, request) || packagePath is not null) return;
+            checkingCatalog = false;
+            ReleaseChoices.ItemsSource = releases;
+            ReleaseChoices.Visibility = ReleaseNotes.Visibility = Visibility.Visible;
+            ReleaseChoices.SelectedIndex = 0;
+            PreviewPackage();
+        }
+        catch (Exception ex)
+        {
+            if (ReferenceEquals(catalogCancellation, request) && packagePath is null)
+            {
+                checkingCatalog = false;
+                if (!onlineOnly && File.Exists(Program.LocalPackagePath))
+                    packagePath = Program.LocalPackagePath;
+                PreviewPackage();
+                var error = ex is OperationCanceledException ? "Проверка GitHub прервана. Нажмите GitHub для повтора." : ex.Message;
+                StatusText.Text = packagePath is null ? error : error + " Доступен ZIP рядом с Setup.";
+            }
+        }
+        finally { if (ReferenceEquals(catalogCancellation, request)) catalogCancellation = null; }
+    }
+
+    private void ReleaseChanged(object sender, RoutedEventArgs e) => PreviewPackage();
+
+    private ComponentSelection Selection => components with { Sample = components.Editor && SampleCheck.IsChecked == true, Symbols = SymbolsCheck.IsChecked == true };
     private void ParametersChanged(object sender, RoutedEventArgs e) => PreviewPackage();
 
     private void PreviewPackage()
     {
         if (busy || UpdateButton is null) return;
-        PackageText.Text = File.Exists(packagePath) ? Path.GetFileName(packagePath) : "Положите ZIP рядом с Setup или выберите его вручную.";
+        var release = packagePath is null ? ReleaseChoices.SelectedItem as OnlineRelease : null;
+        PackageText.Text = packagePath is not null ? Path.GetFileName(packagePath) :
+            checkingCatalog ? "Проверка GitHub Releases…" : "GitHub Releases";
+        ReleaseNotes.Text = release is null ? "" : $"Формат проекта {release.ProjectFormat}    ·    {release.Notes}";
         VersionText.Text = "Windows x64";
         SpaceText.Text = "";
         UpdateButton.Content = "Установить  →";
@@ -50,13 +117,19 @@ public partial class MainWindow : Window
         StatusText.Text = "";
         try
         {
-            if (!File.Exists(packagePath)) return;
-            var (version, size) = Program.InspectPackage(packagePath, Selection);
+            if (packagePath is null && release is null) return;
+            var (version, size) = release is not null ? (release.Version, release.Size) : Program.InspectPackage(packagePath!, Selection);
             VersionText.Text = $"DespaiR Engine {version}  ·  Windows x64";
             var directory = Program.ResolveInstallDirectory(Path.GetFullPath(LocationText.Text), "--update", _ => {});
             var root = Path.GetPathRoot(directory)!;
-            SpaceText.Text = $"Компоненты: {size / 1048576d:N1} МБ    ·    Свободно: {new DriveInfo(root).AvailableFreeSpace / 1073741824d:N1} ГБ";
-            if (File.Exists(Path.Combine(directory, "Engines", version, "win-x64", "DespaiR.Editor.exe")))
+            SpaceText.Text = $"{(release is null ? "Компоненты" : "Загрузка")}: {size / 1048576d:N1} МБ    ·    Свободно: {new DriveInfo(root).AvailableFreeSpace / 1073741824d:N1} ГБ";
+            if (release is not null && components.Hub && Version.TryParse(Program.ReadHubVersion(directory), out var hub) && Version.Parse(release.Version) < hub)
+            {
+                StatusText.Text = $"Hub {hub} уже новее выбранного выпуска. Выберите более новый пакет.";
+                return;
+            }
+            if ((!components.Editor && components.Hub && Program.ReadHubVersion(directory) == version) ||
+                (components.Editor && File.Exists(Path.Combine(directory, "Engines", version, "win-x64", "DespaiR.Editor.exe"))))
                 UpdateButton.Content = "Восстановить  →";
             if (!string.Equals(directory, LocationText.Text, StringComparison.OrdinalIgnoreCase)) StatusText.Text = "Папка назначения: " + directory;
             UpdateButton.IsEnabled = true;
@@ -104,6 +177,8 @@ public partial class MainWindow : Window
         if (busy) return;
         try { installedDirectory = Program.ResolveInstallDirectory(Path.GetFullPath(LocationText.Text), "--update", _ => {}); }
         catch (Exception ex) { StatusText.Text = ex.Message; return; }
+        var release = packagePath is null ? ReleaseChoices.SelectedItem as OnlineRelease : null;
+        if (release is null && packagePath is null) return;
         busy = true;
         var selection = Selection;
         bool shortcut = ShortcutCheck.IsChecked == true;
@@ -122,7 +197,7 @@ public partial class MainWindow : Window
                 LogText.AppendText(message + Environment.NewLine);
                 LogText.ScrollToEnd();
             });
-            await Program.RunAsync("--update", installedDirectory, selection, shortcut, progress.Report, cancellation.Token, packagePath);
+            await Program.RunAsync("--update", installedDirectory, selection, shortcut, progress.Report, cancellation.Token, packagePath, release: release);
             SetStep(3);
             Heading.Text = "Установка завершена";
             LaunchButton.Visibility = Visibility.Visible;
@@ -133,8 +208,8 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             SetStep(1);
-            Heading.Text = ex is OperationCanceledException ? "Установка отменена" : "Установка прервана";
-            StatusText.Text = ex is OperationCanceledException ? "Можно изменить параметры и повторить установку." : ex.Message + "\nПапка: " + installedDirectory;
+            Heading.Text = ex is OperationCanceledException && cancellation.IsCancellationRequested ? "Установка отменена" : "Установка прервана";
+            StatusText.Text = ex is OperationCanceledException ? (cancellation.IsCancellationRequested ? "Можно изменить параметры и повторить установку." : "Сетевой запрос не завершился вовремя. Повторите установку.") : ex.Message + "\nПапка: " + installedDirectory;
             LogText.AppendText(StatusText.Text + Environment.NewLine);
             Parameters.Visibility = UpdateButton.Visibility = Visibility.Visible;
             UpdateButton.Content = "Повторить  →";

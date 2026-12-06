@@ -29,11 +29,27 @@ command -v python3 >/dev/null || { echo "python3 is required to create the manif
 rm -rf "$WORK_DIR"
 mkdir -p "$WORK_DIR" "$OUTPUT_DIR"
 
+UPDATE_KEY="${DESPAIR_RELEASE_SIGNING_KEY:-}"
+UPDATE_OPTIONS=()
+if [[ -n "$UPDATE_KEY" ]]; then
+  command -v openssl >/dev/null || { echo "OpenSSL is required to sign network releases." >&2; exit 2; }
+  if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+    echo "Network releases require a version such as 0.1.7." >&2
+    exit 2
+  fi
+  openssl rsa -in "$UPDATE_KEY" -pubout -out "$WORK_DIR/update-public.pem"
+  if ! cmp -s "$WORK_DIR/update-public.pem" "$ROOT_DIR/release/DespaiR-release-public.pem"; then
+    echo "The signing key does not match the repository release public key." >&2
+    exit 2
+  fi
+  UPDATE_OPTIONS+=("-p:DespairUpdatePublicKey=$WORK_DIR/update-public.pem")
+fi
+
 publish() {
   local project="$1" name="$2"
   local out="$WORK_DIR/$name"
   echo "Publishing $name ($RID)..."
-  dotnet publish "$ROOT_DIR/src/$project/$project.csproj" \
+  dotnet publish "$ROOT_DIR/src/$project/$project.csproj" -m:1 \
     -c "$CONFIG" -r "$RID" --self-contained true \
     -p:PublishSingleFile=false -p:DebugType=portable -p:DebugSymbols=true \
     -o "$out"
@@ -46,12 +62,12 @@ publish DespaiR.Editor Editor
 publish DespaiR.Runtime Runtime
 
 echo "Publishing Installer (single-file)..."
-dotnet publish "$ROOT_DIR/src/DespaiR.Installer/DespaiR.Installer.csproj" \
+dotnet publish "$ROOT_DIR/src/DespaiR.Installer/DespaiR.Installer.csproj" -m:1 \
   -c "$CONFIG" -r "$RID" --self-contained true \
-  -p:PublishProfile=win-x64-singlefile -p:DebugType=None -p:DebugSymbols=false \
+  -p:PublishProfile=win-x64-singlefile "${UPDATE_OPTIONS[@]}" -p:DebugType=None -p:DebugSymbols=false \
   -o "$WORK_DIR/Installer"
 
-DESPAIR_REPOSITORY="$ROOT_DIR" python3 - "$WORK_DIR" "$OUTPUT_DIR" "$VERSION" "$RID" "$PACKAGE_NAME" <<'PY'
+DESPAIR_REPOSITORY="$ROOT_DIR" python3 - "$WORK_DIR" "$WORK_DIR" "$VERSION" "$RID" "$PACKAGE_NAME" <<'PY'
 import hashlib
 import json
 import os
@@ -94,6 +110,7 @@ for source_name, exe_name in [
 
 root = Path(os.environ["DESPAIR_REPOSITORY"])
 shutil.copy2(root / "INSTALLER.md", package_dir / "Hub" / "INSTALLER.md")
+(package_dir / "Hub" / "hub-version.txt").write_text(version + "\n", encoding="utf-8")
 sample = package_dir / "Sample"
 (sample / "Scenes").mkdir(parents=True)
 shutil.copy2(root / "src/DespaiR.Runtime/Scenes/start.scene.json", sample / "Scenes/start.scene.json")
@@ -133,7 +150,32 @@ with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compressle
 print(f"Created {zip_path}")
 PY
 
-"$ROOT_DIR/scripts/validate-m5-package.sh" "$OUTPUT_DIR/$PACKAGE_NAME"
+"$ROOT_DIR/scripts/validate-m5-package.sh" "$WORK_DIR/$PACKAGE_NAME"
+if [[ -n "$UPDATE_KEY" ]]; then
+  python3 - "$WORK_DIR/$PACKAGE_NAME" "$VERSION" "$WORK_DIR/despair-release-win-x64.json" "${DESPAIR_RELEASE_SUMMARY:-}" <<'PY_SIGN'
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+package, version, destination, notes = sys.argv[1:]
+package = Path(package)
+with package.open("rb") as stream:
+    digest = hashlib.file_digest(stream, "sha256").hexdigest()
+Path(destination).write_text(json.dumps({
+    "schema": 1, "version": version, "platform": "win-x64",
+    "package": package.name, "size": package.stat().st_size, "sha256": digest,
+    "projectFormat": 1, "notes": notes[:2000],
+}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+PY_SIGN
+  openssl dgst -sha256 -sign "$UPDATE_KEY" -out "$WORK_DIR/despair-release-win-x64.json.sig" "$WORK_DIR/despair-release-win-x64.json"
+  openssl dgst -sha256 -verify "$WORK_DIR/update-public.pem" -signature "$WORK_DIR/despair-release-win-x64.json.sig" "$WORK_DIR/despair-release-win-x64.json"
+  mv -f "$WORK_DIR"/despair-release-win-x64.json{,.sig} "$OUTPUT_DIR/"
+  cp "$WORK_DIR/update-public.pem" "$OUTPUT_DIR/DespaiR-release-public.pem"
+else
+  rm -f "$OUTPUT_DIR"/despair-release-win-x64.json{,.sig} "$OUTPUT_DIR/DespaiR-release-public.pem"
+fi
+mv -f "$WORK_DIR/$PACKAGE_NAME" "$OUTPUT_DIR/$PACKAGE_NAME"
 cp "$WORK_DIR/Installer/DespaiR.Installer.exe" "$OUTPUT_DIR/DespaiR-Installer-win-x64.exe"
 echo "Installer: $OUTPUT_DIR/DespaiR-Installer-win-x64.exe"
 echo "Package:   $OUTPUT_DIR/$PACKAGE_NAME"

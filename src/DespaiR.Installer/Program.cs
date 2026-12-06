@@ -1,3 +1,4 @@
+using DespaiR.Distribution;
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -30,17 +31,19 @@ static class Program
             try { var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose }; return app.Run(new MainWindow()); }
             catch (Exception ex) { MessageBox.Show(ex.ToString(), "DespaiR Engine Installer", MessageBoxButton.OK, MessageBoxImage.Error); return 1; }
         }
+        bool windowsUninstall = args.Contains("--windows-uninstall", StringComparer.Ordinal);
         if (!Console.IsOutputRedirected) AttachConsole(-1);
-        Console.OutputEncoding = System.Text.Encoding.UTF8;
+        try { Console.OutputEncoding = System.Text.Encoding.UTF8; }
+        catch (IOException) { }
         try
         {
             string? mode = null, dir = DefaultDirectory, package = null, expectedVersion = null;
-            var selection = new ComponentSelection(); bool shortcut = true;
+            var selection = new ComponentSelection(); bool shortcut = true, online = false, onlineUi = false;
             for (int i = 0; i < args.Length; i++)
             {
                 switch (args[i])
                 {
-                    case "--check" or "--update" or "--launch" or "--uninstall" or "--uninstall-hub":
+                    case "--check" or "--update" or "--launch" or "--uninstall" or "--uninstall-hub" or "--windows-uninstall":
                         if (mode is not null) throw new ArgumentException("Choose only one operation."); mode = args[i]; break;
                     case "--uninstall-version":
                         if (mode is not null) throw new ArgumentException("Choose only one operation.");
@@ -50,15 +53,40 @@ static class Program
                     case "--components": if (++i >= args.Length) throw new ArgumentException("--components requires hub,editor,runtime."); selection = ParseComponents(args[i]); break;
                     case "--package": if (++i >= args.Length) throw new ArgumentException("Укажите путь к ZIP."); package = args[i]; break;
                     case "--expect-version": if (++i >= args.Length) throw new ArgumentException("Укажите версию."); expectedVersion = args[i]; break;
+                    case "--online": online = true; break;
+                    case "--online-ui": onlineUi = true; break;
                     case "--no-shortcut": shortcut = false; break;
                     case "--help" or "-h": PrintUsage(); return 0;
                     default: throw new ArgumentException($"Unknown argument: {args[i]}");
                 }
             }
+            if (online && package is not null) throw new ArgumentException("Выберите либо --online, либо --package.");
+            if (onlineUi)
+            {
+                var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
+                return app.Run(new MainWindow(dir, selection, onlineOnly: true));
+            }
+            if (mode == "--windows-uninstall")
+            {
+                var installation = Path.GetFullPath(dir!);
+                var manifest = TryReadManifest(installation) ?? throw new InvalidDataException("Манифест установки не найден.");
+                var versions = manifest.Files.Select(file => file.Split('/')).Where(parts => parts.Length > 2 && parts[0] == "Engines")
+                    .Select(parts => parts[1]).Distinct(StringComparer.OrdinalIgnoreCase);
+                var details = $"Удалить компоненты из {installation}?\nКомпоненты: {string.Join(", ", manifest.Components)}.\nВерсии: {string.Join(", ", versions)}.\nФайлы проектов сохранятся.";
+                if (MessageBox.Show(details, "DespaiR Engine Setup", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return 0;
+                RunAsync("--uninstall", installation).GetAwaiter().GetResult();
+                MessageBox.Show("Компоненты удалены. Проекты сохранены.", "DespaiR Engine Setup", MessageBoxButton.OK, MessageBoxImage.Information);
+                return 0;
+            }
             using var cancel = new CancellationTokenSource(); Console.CancelKeyPress += (_, e) => { e.Cancel = true; cancel.Cancel(); };
-            return RunAsync(mode ?? "default", dir!, selection, shortcut, null, cancel.Token, package, expectedVersion).GetAwaiter().GetResult();
+            return RunAsync(mode ?? "default", dir!, selection, shortcut, null, cancel.Token, package, expectedVersion, forceOnline: online).GetAwaiter().GetResult();
         }
-        catch (Exception ex) when (IsHandled(ex)) { Console.Error.WriteLine("Ошибка: " + ex.Message); return 1; }
+        catch (Exception ex) when (IsHandled(ex))
+        {
+            if (windowsUninstall) MessageBox.Show(ex.Message, "DespaiR Engine Setup", MessageBoxButton.OK, MessageBoxImage.Error);
+            else Console.Error.WriteLine("Ошибка: " + ex.Message);
+            return 1;
+        }
     }
 
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool AttachConsole(int processId);
@@ -67,11 +95,11 @@ static class Program
         await RunAsync(mode, requestedInstallDir, new ComponentSelection(), true, progress, CancellationToken.None);
 
     public static Task<int> RunAsync(string mode, string requestedInstallDir, ComponentSelection selection, bool shortcut, Action<string>? progress, CancellationToken cancellationToken,
-        string? packagePath = null, string? expectedVersion = null) =>
-        Task.Run(() => Run(mode, requestedInstallDir, selection, shortcut, progress, cancellationToken, packagePath, expectedVersion), cancellationToken);
+        string? packagePath = null, string? expectedVersion = null, OnlineRelease? release = null, bool forceOnline = false) =>
+        Task.Run(() => Run(mode, requestedInstallDir, selection, shortcut, progress, cancellationToken, packagePath, expectedVersion, release, forceOnline), cancellationToken);
 
     private static int Run(string mode, string requestedInstallDir, ComponentSelection selection, bool shortcut, Action<string>? progress, CancellationToken token,
-        string? packagePath, string? expectedVersion)
+        string? packagePath, string? expectedVersion, OnlineRelease? release, bool forceOnline)
     {
         if (RuntimeInformation.OSArchitecture != Architecture.X64) throw new InvalidOperationException("Пакет предназначен для Windows x64.");
         string installDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(requestedInstallDir));
@@ -91,14 +119,53 @@ static class Program
             if (mode.StartsWith("--uninstall-version:", StringComparison.Ordinal)) { UninstallVersion(installDir, mode[20..], Report); return 0; }
             if (mode == "--check") { ReportInstalled(installDir, Report); return 0; }
             if (!selection.Hub && !selection.Editor && !selection.Runtime) throw new InvalidOperationException("Выберите хотя бы один компонент.");
-            string zip = packagePath ?? LocalPackagePath;
-            if (!File.Exists(zip)) throw new FileNotFoundException("Выберите автономный ZIP или положите " + AssetName + " рядом с Setup.", zip);
             EnsureWritable(installDir);
-            InstallPackage(zip, installDir, selection, shortcut, expectedVersion, Report, token);
+            if (packagePath is null && (forceOnline || release is not null || !File.Exists(LocalPackagePath)))
+            {
+                using var catalog = new OnlineReleases();
+                if (release is null)
+                {
+                    Report("Проверка подписанных выпусков GitHub…");
+                    var releases = catalog.ListAsync(token).GetAwaiter().GetResult();
+                    release = releases.FirstOrDefault(entry => expectedVersion is null || entry.Version == expectedVersion)
+                        ?? throw new InvalidDataException("Запрошенная версия отсутствует в подписанном каталоге.");
+                }
+                CheckOnlineHubVersion(installDir, release, selection);
+                CheckFreeSpace(Path.GetTempPath(), release.Size);
+                var download = Path.Combine(Path.GetTempPath(), ".despair-download-" + Guid.NewGuid().ToString("N") + ".zip");
+                try
+                {
+                    using (var stream = new FileStream(download, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 128 * 1024, FileOptions.Asynchronous))
+                    {
+                        Report($"Загрузка версии {release.Version} из GitHub…");
+                        catalog.DownloadAsync(release, stream, bytes => Report($"Скачано {bytes / 1048576d:N1} из {release.Size / 1048576d:N1} МБ"), token).GetAwaiter().GetResult();
+                    }
+                    InstallPackage(download, installDir, selection, shortcut, release.Version, Report, token, release.Sha256);
+                }
+                finally { TryDelete(download, false); }
+            }
+            else
+            {
+                var zip = packagePath ?? LocalPackagePath;
+                if (!File.Exists(zip)) throw new FileNotFoundException("Локальный ZIP не найден.", zip);
+                InstallPackage(zip, installDir, selection, shortcut, expectedVersion, Report, token);
+            }
             if (mode == "default") LaunchHub(installDir);
             return 0;
         }
         finally { mutex.ReleaseMutex(); }
+    }
+
+    internal static string? ReadHubVersion(string installDir)
+    {
+        var path = Path.Combine(installDir, "Hub", "hub-version.txt");
+        return File.Exists(path) ? File.ReadAllText(path).Trim() : null;
+    }
+
+    private static void CheckOnlineHubVersion(string installDir, OnlineRelease release, ComponentSelection selection)
+    {
+        if (selection.Hub && Version.TryParse(ReadHubVersion(installDir), out var current) && Version.Parse(release.Version) < current)
+            throw new InvalidDataException($"Установлен Hub {current}. Для сетевого обновления выберите ту же или более новую версию.");
     }
 
     internal static string LocalPackagePath => Path.Combine(AppContext.BaseDirectory, AssetName);
@@ -166,10 +233,17 @@ static class Program
         return null;
     }
 
-    private static void InstallPackage(string zip, string dir, ComponentSelection selection, bool shortcut, string? expectedVersion, Action<string> report, CancellationToken token)
+    private static void InstallPackage(string zip, string dir, ComponentSelection selection, bool shortcut, string? expectedVersion, Action<string> report, CancellationToken token, string? expectedHash = null)
     {
         report("Проверка состава и версии пакета…");
         using var source = File.OpenRead(zip);
+        if (expectedHash is not null)
+        {
+            var hash = Convert.ToHexString(SHA256.HashDataAsync(source, token).AsTask().GetAwaiter().GetResult());
+            if (!hash.Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Хеш загруженного архива изменился до установки.");
+            source.Position = 0;
+        }
         using var archive = new ZipArchive(source, ZipArchiveMode.Read, true);
         var package = ReadPackage(archive);
         if (expectedVersion is not null && !string.Equals(expectedVersion, package.Version, StringComparison.OrdinalIgnoreCase))
@@ -226,8 +300,12 @@ static class Program
                 .Select(x => x.ToString()).ToArray();
             source.Position = 0;
             var digest = Convert.ToHexString(SHA256.HashDataAsync(source, token).AsTask().GetAwaiter().GetResult()).ToLowerInvariant();
-            var manifest = InstallManifest.Merge(existing, new(package.Version, "win-x64", modules, files, digest));
-            File.WriteAllText(Path.Combine(content, "version.txt"), package.Version + Environment.NewLine);
+            var currentInstallVersion = !selection.Editor && !selection.Runtime && existing is not null ? existing.Version : package.Version;
+            var manifest = InstallManifest.Merge(existing, new(currentInstallVersion, "win-x64", modules, files, digest));
+            var installedVersionFile = Path.Combine(dir, "version.txt");
+            var installedVersion = File.Exists(installedVersionFile) ? File.ReadAllText(installedVersionFile) : null;
+            File.WriteAllText(Path.Combine(content, "version.txt"),
+                !selection.Editor && !selection.Runtime && installedVersion is not null ? installedVersion : package.Version + Environment.NewLine);
             File.WriteAllText(Path.Combine(content, ManifestName), JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }));
             if (existing is not null) managed.UnionWith([ManifestName, "version.txt"]);
             files.AddRange(["version.txt", ManifestName]);
@@ -281,6 +359,7 @@ static class Program
     {
         if (!SafeRelativePath(relative) ||
             !(relative.StartsWith("Hub/", StringComparison.OrdinalIgnoreCase) || relative.StartsWith("Engines/", StringComparison.OrdinalIgnoreCase) ||
+              relative.StartsWith("Editor/", StringComparison.OrdinalIgnoreCase) || relative.StartsWith("Runtime/", StringComparison.OrdinalIgnoreCase) ||
               relative == "Setup/DespaiR.Installer.exe" || relative is ManifestName or "version.txt"))
             throw new InvalidDataException("Недопустимый путь установки: " + relative);
         var path = root;
@@ -301,7 +380,7 @@ static class Program
         if (!Directory.Exists(requested)) return requested;
         string manifest = Path.Combine(requested, ManifestName);
         if (File.Exists(manifest)) return requested;
-        if (!Directory.EnumerateFileSystemEntries(requested).Any()) return requested;
+        if (Directory.EnumerateFileSystemEntries(requested).All(path => string.Equals(Path.GetFileName(path), "Projects", StringComparison.OrdinalIgnoreCase))) return requested;
         string nested = Path.Combine(requested, "DespaiR Engine");
         if (!Directory.Exists(nested))
         {
@@ -309,102 +388,139 @@ static class Program
             return nested;
         }
         if (File.Exists(Path.Combine(nested, ManifestName))) return nested;
-        if (Directory.EnumerateFileSystemEntries(requested).All(path => string.Equals(Path.GetFileName(path), "Projects", StringComparison.OrdinalIgnoreCase))) return requested;
         throw new InvalidOperationException("The selected folder contains files but is not a DespaiR installation. Choose an empty folder or an existing installation directory.");
     }
 
     static InstallManifest? TryReadManifest(string dir)
     {
-        string path = Path.Combine(dir, ManifestName);
+        string path = ManagedPath(dir, ManifestName);
         if (!File.Exists(path)) return null;
-        try { return JsonSerializer.Deserialize<InstallManifest>(File.ReadAllText(path)); }
-        catch (JsonException ex) { throw new InvalidOperationException("Installation manifest is damaged; refusing to modify it.", ex); }
+        var manifest = JsonSerializer.Deserialize<InstallManifest>(File.ReadAllText(path));
+        if (manifest is null || manifest.Platform != "win-x64" || manifest.Files is null || manifest.Components is null)
+            throw new InvalidDataException("Манифест установки повреждён.");
+        foreach (var file in manifest.Files) _ = ManagedPath(dir, file);
+        return manifest;
     }
 
-    static void Uninstall(string dir, Action<string> report)
-    {
-        if (!Directory.Exists(dir)) { UnregisterInstalledApplication(); report("Nothing to uninstall."); return; }
-        var manifest = TryReadManifest(dir) ?? throw new InvalidOperationException("Refusing to uninstall a directory without an installer manifest.");
-        DeleteManagedFiles(dir, manifest.Files.Concat([ManifestName, "version.txt"]), report);
-        UnregisterInstalledApplication();
-        report("Uninstalled managed files; user project files were not removed.");
-    }
-
-    static void UninstallHub(string dir, Action<string> report)
-    {
-        var manifest = TryReadManifest(dir) ?? throw new InvalidOperationException("Refusing to uninstall a directory without an installer manifest.");
-        var removed = manifest.Files.Where(x => x.StartsWith("Hub/", StringComparison.OrdinalIgnoreCase)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        DeleteManagedFiles(dir, removed, report);
-        Directory.CreateDirectory(dir);
-        WriteRemainingManifest(dir, manifest, removed);
-        report("Uninstalled Hub files; installed engine versions were preserved.");
-    }
+    static void Uninstall(string dir, Action<string> report) => RemoveManaged(dir, null, report);
+    static void UninstallHub(string dir, Action<string> report) => RemoveManaged(dir, "Hub/", report);
 
     static void UninstallVersion(string dir, string version, Action<string> report)
     {
-        if (!IsSafeVersion(version)) throw new ArgumentException("Invalid version.");
-        var manifest = TryReadManifest(dir) ?? throw new InvalidOperationException("Refusing to uninstall a directory without an installer manifest.");
-        string prefix = "Engines/" + version + "/";
-        var removed = manifest.Files.Where(x => x.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        DeleteManagedFiles(dir, removed, report);
-        Directory.CreateDirectory(dir);
-        WriteRemainingManifest(dir, manifest, removed);
-        report("Uninstalled engine version " + version + "; other versions and Hub were preserved.");
+        if (!IsSafeVersion(version)) throw new ArgumentException("Некорректная версия.");
+        RemoveManaged(dir, $"Engines/{version}/", report);
     }
 
-    static void WriteRemainingManifest(string dir, InstallManifest manifest, HashSet<string> removed)
+    private static void RemoveManaged(string dir, string? prefix, Action<string> report)
     {
-        var remaining = manifest.Files.Where(file => !removed.Contains(file)).ToArray();
-        var components = manifest.Components.Where(component => component switch
-        {
-            "Hub" => remaining.Contains("Hub/" + HubName, StringComparer.OrdinalIgnoreCase),
-            "Editor" => remaining.Any(file => file.EndsWith("/" + EditorName, StringComparison.OrdinalIgnoreCase)),
-            "Runtime" => remaining.Any(file => file.EndsWith("/" + RuntimeName, StringComparison.OrdinalIgnoreCase)),
-            "Symbols" => remaining.Any(file => file.EndsWith(".pdb", StringComparison.OrdinalIgnoreCase)),
-            _ => false
-        }).ToArray();
-        var updated = manifest with { Files = remaining, Components = components };
-        File.WriteAllText(Path.Combine(dir, ManifestName), JsonSerializer.Serialize(updated, new JsonSerializerOptions { WriteIndented = true }));
-    }
+        var manifest = TryReadManifest(dir) ?? throw new InvalidOperationException("Манифест установки не найден.");
+        var removed = manifest.Files.Where(file => prefix is null || file.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (removed.Count == 0 && prefix is not null) { report("Компоненты для удаления не найдены."); return; }
 
-    static void DeleteManagedFiles(string dir, IEnumerable<string> relativeFiles, Action<string> report)
-    {
-        foreach (string relative in relativeFiles.Distinct(StringComparer.OrdinalIgnoreCase))
+        var work = Path.Combine(Path.GetDirectoryName(dir)!, ".despair-remove-" + Guid.NewGuid().ToString("N"));
+        var backup = Path.Combine(work, "backup");
+        Directory.CreateDirectory(work);
+        try
         {
-            string file = ManagedPath(dir, relative);
-            if (File.Exists(file)) File.Delete(file);
+            foreach (var file in removed)
+            {
+                var target = ManagedPath(dir, file);
+                if (File.Exists(target))
+                {
+                    using var exclusive = File.Open(target, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                }
+            }
+
+            using var transaction = new FileTransaction(dir, backup);
+            foreach (string file in removed) transaction.Apply(file, null);
+            if (prefix is null)
+            {
+                transaction.Apply(ManifestName, null);
+                transaction.Apply("version.txt", null);
+                UnregisterInstalledApplication(dir);
+            }
+            else
+            {
+                var remaining = manifest.Files.Where(file => !removed.Contains(file)).ToArray();
+                var components = manifest.Components.Where(component => component switch
+                {
+                    "Hub" => remaining.Contains("Hub/" + HubName, StringComparer.OrdinalIgnoreCase),
+                    "Editor" => remaining.Any(file => file.EndsWith("/" + EditorName, StringComparison.OrdinalIgnoreCase)),
+                    "Runtime" => remaining.Any(file => file.EndsWith("/" + RuntimeName, StringComparison.OrdinalIgnoreCase)),
+                    "Symbols" => remaining.Any(file => file.EndsWith(".pdb", StringComparison.OrdinalIgnoreCase)),
+                    _ => false
+                }).ToArray();
+                var path = Path.Combine(work, ManifestName);
+                File.WriteAllText(path, JsonSerializer.Serialize(manifest with { Files = remaining, Components = components }, new JsonSerializerOptions { WriteIndented = true }));
+                transaction.Apply(ManifestName, path);
+            }
+
+            transaction.Commit();
+            foreach (var folder in removed.SelectMany(file => ParentDirectories(dir, ManagedPath(dir, file)))
+                .Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(path => path.Length))
+            {
+                try { if (Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+            report($"Удалено файлов: {removed.Count}. Проекты сохранены.");
         }
-        var directories = relativeFiles.SelectMany(file => ParentDirectories(dir, ManagedPath(dir, file)))
-            .Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(x => x.Length);
-        foreach (var directory in directories)
-            if (directory != dir && Directory.Exists(directory) && !Directory.EnumerateFileSystemEntries(directory).Any()) Directory.Delete(directory);
+        finally
+        {
+            if (!FileTransaction.HasBackups(backup)) TryDelete(work, true);
+        }
     }
+
     private static IEnumerable<string> ParentDirectories(string root, string file)
     {
         for (var directory = Path.GetDirectoryName(file); directory is not null && directory != root; directory = Path.GetDirectoryName(directory))
             yield return directory;
     }
 
-    static void UnregisterInstalledApplication()
+    private const string UninstallBase = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\DespaiR Engine";
+
+    private static string InstallationId(string dir) =>
+        Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(dir.ToUpperInvariant())))[..16];
+
+    private static void RemoveLegacyRegistration(string dir)
+    {
+        string? existing;
+        using (var key = Registry.CurrentUser.OpenSubKey(UninstallBase))
+            existing = key?.GetValue("InstallLocation") as string;
+        if (string.Equals(existing, dir, StringComparison.OrdinalIgnoreCase))
+            Registry.CurrentUser.DeleteSubKeyTree(UninstallBase, false);
+    }
+
+    static void UnregisterInstalledApplication(string dir)
     {
         if (!OperatingSystem.IsWindows()) return;
-        Registry.CurrentUser.DeleteSubKeyTree(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\DespaiR Engine", false);
+        Registry.CurrentUser.DeleteSubKeyTree(UninstallBase + "-" + InstallationId(dir), false);
+        RemoveLegacyRegistration(dir);
     }
 
     static void RegisterInstalledApplication(string dir)
     {
         if (!OperatingSystem.IsWindows()) return;
-        using var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\DespaiR Engine");
+        using var key = Registry.CurrentUser.CreateSubKey(UninstallBase + "-" + InstallationId(dir));
         key?.SetValue("DisplayName", "DespaiR Engine");
         key?.SetValue("DisplayVersion", File.Exists(Path.Combine(dir, "version.txt")) ? File.ReadAllText(Path.Combine(dir, "version.txt")).Trim() : "");
         key?.SetValue("InstallLocation", dir);
-        string cachedSetup = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DespaiR Engine Setup", "Maintenance.exe");
+        string cachedSetup = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DespaiR Engine Setup", $"Maintenance-{InstallationId(dir)}.exe");
         Directory.CreateDirectory(Path.GetDirectoryName(cachedSetup)!);
         if (!cachedSetup.Equals(Environment.ProcessPath, StringComparison.OrdinalIgnoreCase))
-            File.Copy(Path.Combine(dir, "Setup", "DespaiR.Installer.exe"), cachedSetup, true);
-        key?.SetValue("UninstallString", $"\"{cachedSetup}\" --uninstall --install-dir \"{dir}\"");
+        {
+            var temporary = cachedSetup + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.Copy(Path.Combine(dir, "Setup", "DespaiR.Installer.exe"), temporary);
+                File.Move(temporary, cachedSetup, true);
+            }
+            finally { File.Delete(temporary); }
+        }
+        key?.SetValue("UninstallString", $"\"{cachedSetup}\" --windows-uninstall --install-dir \"{dir}\"");
         key?.SetValue("NoModify", 1, RegistryValueKind.DWord);
         key?.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+        RemoveLegacyRegistration(dir);
     }
 
     static void ReportInstalled(string dir, Action<string> report) { string f = Path.Combine(dir, "version.txt"); report(File.Exists(f) ? "Installed: " + File.ReadAllText(f).Trim() : "No managed installation found."); }
@@ -422,6 +538,6 @@ static class Program
     static ComponentSelection ParseComponents(string value) { var s = value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.OrdinalIgnoreCase); if (s.Any(x => x is not ("hub" or "editor" or "runtime"))) throw new ArgumentException("Components must be hub,editor,runtime."); return new(s.Contains("hub"), s.Contains("editor"), s.Contains("runtime")); }
     static void CreateShortcut(string target, string dir, Action<string> report) { try { string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory); if (string.IsNullOrWhiteSpace(desktop)) return; string link = Path.Combine(desktop, "DespaiR Engine.lnk"); if (File.Exists(link)) return; var t = Type.GetTypeFromProgID("WScript.Shell") ?? throw new InvalidOperationException(); dynamic shell = Activator.CreateInstance(t)!; dynamic shortcut = shell.CreateShortcut(link); shortcut.TargetPath = target; shortcut.WorkingDirectory = dir; shortcut.IconLocation = target + ",0"; shortcut.Save(); Marshal.FinalReleaseComObject(shortcut); Marshal.FinalReleaseComObject(shell); } catch (Exception ex) { report("Warning: shortcut was not created: " + ex.Message); } }
     static void TryDelete(string p, bool d) { try { if (d && Directory.Exists(p)) Directory.Delete(p, true); else if (!d && File.Exists(p)) File.Delete(p); } catch { } }
-    static bool IsHandled(Exception e) => e is HttpRequestException or TaskCanceledException or IOException or UnauthorizedAccessException or InvalidDataException or JsonException or InvalidOperationException or ArgumentException or Win32Exception;
-    static void PrintUsage() => Console.WriteLine("DespaiR.Installer.exe [--check|--update|--launch|--uninstall|--uninstall-hub|--uninstall-version VERSION] [--install-dir PATH] [--components hub,editor,runtime] [--no-shortcut]");
+    static bool IsHandled(Exception e) => e is HttpRequestException or TaskCanceledException or IOException or UnauthorizedAccessException or InvalidDataException or JsonException or InvalidOperationException or ArgumentException or Win32Exception or AggregateException or OperationCanceledException or HttpRequestException or CryptographicException;
+    static void PrintUsage() => Console.WriteLine("DespaiR.Installer.exe [--check|--update|--launch|--uninstall|--uninstall-hub|--uninstall-version VERSION] [--install-dir PATH] [--components hub,editor,runtime] [--online | --package FILE] [--no-shortcut]");
 }

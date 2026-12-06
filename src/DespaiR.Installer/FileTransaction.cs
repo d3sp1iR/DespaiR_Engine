@@ -22,13 +22,14 @@ internal sealed class FileTransaction(string installation, string backup) : IDis
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             File.Move(source, target);
         }
-        changes.Push((target, saved));
+        if (source is not null || saved is not null) changes.Push((target, saved));
     }
 
     public void Commit()
     {
         changes.Clear();
-        if (Directory.Exists(backup)) Directory.Delete(backup, true);
+        try { if (Directory.Exists(backup)) Directory.Delete(backup, true); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     public void Dispose()

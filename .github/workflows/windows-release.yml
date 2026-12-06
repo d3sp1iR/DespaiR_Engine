@@ -1,0 +1,55 @@
+name: Windows release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version, e.g. 0.1.7'
+        required: true
+      summary:
+        description: 'Short notes displayed in Setup'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build and verify signed assets
+        env:
+          VERSION: ${{ inputs.version }}
+          DESPAIR_RELEASE_SUMMARY: ${{ inputs.summary }}
+          DESPAIR_SIGNING_PEM: ${{ secrets.DESPAIR_RELEASE_SIGNING_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$DESPAIR_SIGNING_PEM" ]]; then
+            echo "Configure the DESPAIR_RELEASE_SIGNING_KEY secret before publishing."
+            exit 1
+          fi
+          key="$(mktemp)"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$DESPAIR_SIGNING_PEM" > "$key"
+          unset DESPAIR_SIGNING_PEM
+          DESPAIR_RELEASE_SIGNING_KEY="$key" ./scripts/build-m5-package.sh "$VERSION"
+      - name: Create reviewable draft with release assets
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          assets="https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}"
+          sed -e "s|@VERSION@|$VERSION|g" -e "s|@ASSETS@|$assets|g" RELEASE_NOTES.md > "$RUNNER_TEMP/despair-release.md"
+          gh release create "v$VERSION" \
+            Builds/m5/DespaiR-Installer-win-x64.exe \
+            Builds/m5/DespaiR-Engine-win-x64.zip \
+            Builds/m5/despair-release-win-x64.json \
+            Builds/m5/despair-release-win-x64.json.sig \
+            --draft --target "$GITHUB_SHA" --title "DespaiR Engine $VERSION · Windows x64" \
+            --notes-file "$RUNNER_TEMP/despair-release.md"

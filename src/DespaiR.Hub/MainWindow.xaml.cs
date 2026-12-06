@@ -348,7 +348,10 @@ public partial class MainWindow : Window
 
     private void RenderVersions(InstalledEngine[] versions)
     {
-        PageContent.Children.Add(AsyncButton("Установить из ZIP…", () => InstallLocal(), true));
+        var sources = new WrapPanel();
+        sources.Children.Add(AsyncButton("Установить из GitHub…", () => OpenOnlineSetup(false), true));
+        sources.Children.Add(AsyncButton("Установить из ZIP…", () => InstallLocal()));
+        PageContent.Children.Add(sources);
         if (versions.Length == 0) PageContent.Children.Add(Label("Нет установленных версий.", 15, true));
         foreach (var version in versions)
         {
@@ -369,6 +372,19 @@ public partial class MainWindow : Window
             detail.Children.Add(buttons);
             PageContent.Children.Add(Card(detail));
         }
+    }
+
+    private async Task OpenOnlineSetup(bool updateHub)
+    {
+        if (!File.Exists(SetupPath)) throw new FileNotFoundException("Установите Hub с актуальным Setup: " + SetupPath);
+        if (updateHub && !Confirm("Для обновления Hub закроется. Вы сможете открыть его снова из Setup. Продолжить?")) return;
+        var start = new ProcessStartInfo(SetupPath) { UseShellExecute = false };
+        foreach (var argument in new[] { "--online-ui", "--install-dir", InstallRoot, "--components", updateHub ? "hub" : "editor,runtime" })
+            start.ArgumentList.Add(argument);
+        using var process = Process.Start(start) ?? throw new IOException("Не удалось запустить Setup.");
+        if (updateHub) { Close(); return; }
+        await process.WaitForExitAsync();
+        Render();
     }
 
     private async Task InstallLocal(string? version = null)
@@ -412,9 +428,12 @@ public partial class MainWindow : Window
     private void ChooseVersion(HubProject project)
     {
         var selected = SelectVersion("Версия проекта", $"Текущая версия: {project.EngineVersion ?? "не указана"}. Выберите версию для следующего запуска.");
-        if (selected is not null && selected != project.EngineVersion)
+        if (selected is null || selected == project.EngineVersion) return;
+        var name = Path.GetFileName(Path.GetDirectoryName(project.Path)) + "-" + selected;
+        var copy = Path.Combine(ProjectsRoot, name);
+        if (Confirm($"Скопировать «{project.Name}» для версии {selected}? Исходный проект сохранится.\n\nПапка копии: {copy}"))
         {
-            library.ChangeProject(project, "engineVersion", selected);
+            library.CopyForVersion(project, copy, selected);
             Render();
         }
     }
@@ -422,6 +441,14 @@ public partial class MainWindow : Window
     private async Task Launch(HubProject project)
     {
         project = ProjectLibrary.Read(project.Path) with { LastOpened = project.LastOpened };
+        if (ProjectLibrary.IsLegacyStarter(project))
+        {
+            var selected = SelectVersion("Восстановить проект",
+                $"Старый Hub создал проект «{project.Name}» без стартовой сцены. Будет создана рабочая копия с пустой сценой в {ProjectsRoot}. Исходные файлы сохранятся. Выберите версию редактора для копии.");
+            if (selected is null) return;
+            project = library.RestoreLegacyStarter(project, ProjectsRoot, selected);
+            Render();
+        }
         var version = project.EngineVersion;
         var editor = InstalledVersions().FirstOrDefault(v => string.Equals(v.Version, version, StringComparison.OrdinalIgnoreCase))?.Editor;
         if (editor is null)
@@ -479,7 +506,7 @@ public partial class MainWindow : Window
         body.Children.Add(installs);
         body.Children.Add(Label("Внешний редактор", 13));
         body.Children.Add(editor);
-        body.Children.Add(Label("Сетевые обновления появятся в M5.1.", 13, true));
+        body.Children.Add(AsyncButton("Обновить Hub из GitHub…", () => OpenOnlineSetup(true)));
         body.Children.Add(ActionButton("Сохранить", () =>
         {
             string? Absolute(string value) => string.IsNullOrWhiteSpace(value) ? null : Path.GetFullPath(value.Trim());

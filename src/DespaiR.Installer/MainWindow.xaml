@@ -63,15 +63,21 @@
                             <TextBox x:Name="LocationText" Background="#242426" Foreground="#F6F2EE" CaretBrush="White" BorderBrush="#5D5858" Padding="8,6" VerticalContentAlignment="Center"
                                 AutomationProperties.Name="Папка установки" LostKeyboardFocus="ParametersChanged"/>
                         </DockPanel>
-                        <TextBlock Text="Автономный пакет" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                        <TextBlock Text="Источник установки" FontWeight="SemiBold" Margin="0,0,0,5"/>
                         <DockPanel Margin="0,0,0,12">
-                            <Button DockPanel.Dock="Right" Content="Выбрать ZIP…" Click="PackageClick" Margin="6,0,0,0"/>
+                            <WrapPanel DockPanel.Dock="Right" Margin="6,0,0,0">
+                                <Button Content="GitHub" Click="OnlineClick"/>
+                                <Button Content="Выбрать ZIP…" Click="PackageClick" Margin="0"/>
+                            </WrapPanel>
                             <TextBlock x:Name="PackageText" Foreground="#BCB5B1" TextWrapping="Wrap" VerticalAlignment="Center"/>
                         </DockPanel>
+                        <ComboBox x:Name="ReleaseChoices" Margin="0,0,0,6" Visibility="Collapsed"
+                                  AutomationProperties.Name="Подписанные выпуски Windows x64" SelectionChanged="ReleaseChanged"/>
+                        <TextBlock x:Name="ReleaseNotes" TextWrapping="Wrap" Foreground="#BCB5B1" Margin="0,0,0,9" Visibility="Collapsed"/>
                         <TextBlock Text="Компоненты" FontWeight="SemiBold" Margin="0,0,0,5"/>
                         <Border Background="#1B1B1C" BorderBrush="#494646" BorderThickness="1" CornerRadius="6" Padding="10">
                             <StackPanel>
-                                <TextBlock Text="Hub, Editor и Runtime" Margin="6,3,0,6"/>
+                                <TextBlock x:Name="ComponentText" Text="Hub, Editor и Runtime" Margin="6,3,0,6"/>
                                 <CheckBox x:Name="SampleCheck" Content="Пример проекта" IsChecked="True" Click="ParametersChanged"/>
                                 <CheckBox x:Name="SymbolsCheck" Content="Отладочные символы" Click="ParametersChanged"/>
                             </StackPanel>
