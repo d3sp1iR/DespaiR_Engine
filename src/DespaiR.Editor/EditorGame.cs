@@ -46,8 +46,11 @@ internal sealed class EditorGame : Game
     private GraphDocument graph = new();
     private GraphValidationResult graphValidation = new([]);
     private GraphRunResult? graphRun;
+    private readonly GraphNodeRegistry graphRegistry = GraphNodeRegistry.CreateDefault();
     private string? graphPath;
     private bool graphPanel = true;
+    private GraphNode? selectedGraphNode;
+    private int uiClicks;
 
     public EditorGame(string? projectPath, string? launchError)
     {
@@ -68,6 +71,12 @@ internal sealed class EditorGame : Game
         camera = new Camera(viewportSize, ViewCenter());
         previousMouse = Mouse.GetState();
         history = new SceneHistory(scene);
+        var panel = new Panel("DemoPanel") { Position = new(18, 78), Size = new(250, 132) };
+        var title = new Text("GameUI preview", "DemoTitle") { Position = new(14, 12), Size = new(220, 24) };
+        var button = new Button("Click me", "DemoButton") { Position = new(14, 58), Size = new(140, 42), Action = "demo.click" };
+        panel.Add(title); panel.Add(button); gameUi.Canvas.Add(panel);
+        gameUi.RegisterAction("demo.click", () => { uiClicks++; status = $"UI clicked ({uiClicks})"; console = "GameUI button action invoked."; });
+        graphRegistry.RegisterAction("demo.click", _ => { uiClicks++; status = $"Graph action ({uiClicks})"; return uiClicks; });
         LoadProjectScene();
     }
 
@@ -97,13 +106,15 @@ internal sealed class EditorGame : Game
         DrawInspector();
         DrawConsole();
         DrawGraphPanel();
+        if (isPlaying) DrawGameUIPreview();
         if (saveAsPopup) DrawSaveAsPopup();
         if (closeRequested) DrawClosePopup();
 
         var mouse = Mouse.GetState();
         var mousePosition = new NumVector2(mouse.X, mouse.Y);
-        bool gameUiHit = gameUi.Canvas.HitTest(mousePosition) is not null;
-        gameUi.HandlePointer(mousePosition, mouse.LeftButton == ButtonState.Pressed, mouse.LeftButton == ButtonState.Pressed && previousMouse.LeftButton == ButtonState.Released);
+        bool gameUiHit = isPlaying && gameUi.Canvas.HitTest(mousePosition) is not null;
+        bool uiClicked = isPlaying && mouse.LeftButton == ButtonState.Pressed && previousMouse.LeftButton == ButtonState.Released;
+        gameUi.HandlePointer(mousePosition, mouse.LeftButton == ButtonState.Pressed, uiClicked);
         bool overUi = gameUiHit || ImGui.GetIO().WantCaptureMouse || ImGui.IsWindowHovered(ImGuiHoveredFlags.AnyWindow);
         bool overKeyboard = ImGui.GetIO().WantCaptureKeyboard;
         if (!IsActive) { draggingEntity = null; hovered = null; }
@@ -253,7 +264,7 @@ internal sealed class EditorGame : Game
         ImGui.SetNextWindowSize(new NumVector2(430, 300), ImGuiCond.FirstUseEver);
         ImGui.Begin("Graph");
         ImGui.Text($"Graph {graph.Id[..Math.Min(8, graph.Id.Length)]} | {graph.Nodes.Count} nodes");
-        if (ImGui.Button("Load .drgraph") && projectPath is not null)
+        if (ImGui.Button("Load .drgraph") && !isPlaying && projectPath is not null)
         {
             var candidate = Directory.Exists(projectPath) ? Directory.GetFiles(projectPath, "*.drgraph", SearchOption.AllDirectories).OrderBy(x => x).FirstOrDefault() : null;
             if (candidate is not null) try { graph = GraphSerializer.Load(candidate); graphPath = candidate; graphValidation = graph.Validate(); console = graphValidation.IsValid ? $"Graph loaded: {Path.GetFileName(candidate)}" : string.Join("\\n", graphValidation.Diagnostics); } catch (Exception ex) { console = ex.Message; }
@@ -261,13 +272,74 @@ internal sealed class EditorGame : Game
         ImGui.SameLine();
         if (ImGui.Button("Validate")) { graphValidation = graph.Validate(); console = graphValidation.IsValid ? "Graph is valid." : string.Join("\\n", graphValidation.Diagnostics); }
         ImGui.SameLine();
-        if (ImGui.Button("Run")) { graphRun = new GraphInterpreter().Run(graph); console = graphRun.Success ? $"Graph ran ({graphRun.Operations} operations)." : string.Join("\\n", graphRun.Diagnostics); }
+        if (ImGui.Button("Run")) { graphRun = new GraphInterpreter(graphRegistry).Run(graph); console = graphRun.Success ? $"Graph ran ({graphRun.Operations} operations)." : string.Join("\\n", graphRun.Diagnostics); }
         ImGui.SameLine();
-        if (ImGui.Button("+ Constant") && !isPlaying) { graph.AddNode("constant.float"); graphValidation = graph.Validate(); }
+        if (ImGui.Button("Save") && !isPlaying)
+        {
+            graphPath ??= projectPath is null ? Path.Combine(Environment.CurrentDirectory, "editor.drgraph") : Path.Combine(Directory.Exists(projectPath) ? projectPath : Path.GetDirectoryName(projectPath)!, "editor.drgraph");
+            try { GraphSerializer.Save(graph, graphPath); console = $"Graph saved: {Path.GetFileName(graphPath)}"; } catch (Exception ex) { console = $"Graph save failed: {ex.Message}"; }
+        }
+        ImGui.SameLine();
+        if (ImGui.Button("+ Start") && !isPlaying) AddGraphNode("event.start"); ImGui.SameLine();
+        if (ImGui.Button("+ Constant") && !isPlaying) AddGraphNode("constant.float"); ImGui.SameLine();
+        if (ImGui.Button("+ Add") && !isPlaying) AddGraphNode("math.add"); ImGui.SameLine();
+        if (ImGui.Button("+ Action") && !isPlaying) AddGraphNode("invoke.action");
+        if (ImGui.Button("Auto-wire") && !isPlaying) AutoWireGraph();
         if (graphPath is not null) { ImGui.TextDisabled(graphPath); }
-        foreach (var node in graph.Nodes.OrderBy(n => n.Id)) ImGui.BulletText($"{node.Type} [{node.Id[..Math.Min(8, node.Id.Length)]}] ({node.X:0},{node.Y:0})");
+        foreach (var node in graph.Nodes.OrderBy(n => n.Id))
+        {
+            bool selectedNode = selectedGraphNode == node;
+            if (ImGui.Selectable($"{node.Type} [{node.Id[..Math.Min(8, node.Id.Length)]}] ({node.X:0},{node.Y:0})", selectedNode)) selectedGraphNode = node;
+        }
         if (!graphValidation.IsValid) foreach (var error in graphValidation.Diagnostics) ImGui.TextColored(new NumVector4(1, .35f, .25f, 1), error.ToString());
         ImGui.End();
+    }
+
+    private void AddGraphNode(string type)
+    {
+        var node = graph.AddNode(type);
+        node.X = graph.Nodes.Count * 24;
+        node.Y = graph.Nodes.Count * 18;
+        if (type == "constant.float") node.Values["value"] = System.Text.Json.Nodes.JsonValue.Create(1f);
+        if (type == "invoke.action") node.Values["action"] = System.Text.Json.Nodes.JsonValue.Create("demo.click");
+        selectedGraphNode = node; graphValidation = graph.Validate();
+    }
+
+    private void AutoWireGraph()
+    {
+        var start = graph.Nodes.FirstOrDefault(n => n.Type == "event.start");
+        var action = graph.Nodes.FirstOrDefault(n => n.Type == "invoke.action");
+        if (start is not null && action is not null && !graph.Connections.Contains(new(start.Id, "exec", action.Id, "exec"))) graph.Connect(start.Id, "exec", action.Id, "exec");
+
+        var add = graph.Nodes.FirstOrDefault(n => n.Type == "math.add");
+        var constants = graph.Nodes.Where(n => n.Type == "constant.float").OrderBy(n => n.Id).Take(2).ToArray();
+        if (add is not null)
+            for (var i = 0; i < constants.Length; i++)
+            {
+                var connection = new GraphConnection(constants[i].Id, "value", add.Id, i == 0 ? "a" : "b");
+                if (!graph.Connections.Contains(connection)) graph.Connections.Add(connection);
+            }
+        graphValidation = graph.Validate();
+        console = graphValidation.IsValid ? "Graph auto-wired (exec and compatible float ports)." : string.Join("\n", graphValidation.Diagnostics);
+    }
+
+    private void DrawGameUIPreview()
+    {
+        var draw = ImGui.GetForegroundDrawList();
+        foreach (var element in EnumerateUi(gameUi.Canvas))
+        {
+            var r = element.LayoutRect;
+            var min = new NumVector2(r.X, r.Y); var max = new NumVector2(r.X + r.Z, r.Y + r.W);
+            var color = element switch { Button b when b.IsHovered => ImGui.GetColorU32(new NumVector4(.25f, .7f, .95f, .95f)), Panel => ImGui.GetColorU32(new NumVector4(.08f, .1f, .16f, .92f)), _ => ImGui.GetColorU32(new NumVector4(.18f, .22f, .3f, .95f)) };
+            draw.AddRectFilled(min, max, color, 4);
+            if (element is Button button) draw.AddText(new NumVector2(r.X + 10, r.Y + 12), ImGui.GetColorU32(new NumVector4(1, 1, 1, 1)), button.Label);
+            if (element is Text text) draw.AddText(new NumVector2(r.X, r.Y), ImGui.GetColorU32(new NumVector4(1, 1, 1, 1)), text.Value);
+        }
+    }
+
+    private static IEnumerable<UiElement> EnumerateUi(UiElement root)
+    {
+        foreach (var child in root.Children) { yield return child; foreach (var nested in EnumerateUi(child)) yield return nested; }
     }
 
     private void DrawConsole()
@@ -331,7 +403,8 @@ internal sealed class EditorGame : Game
         simulationClock = new SimulationClock(TimeSpan.FromSeconds(1d / 60d));
         isPlaying = true;
         status = "Игра запущена";
-        console = "Play: запущена независимая копия сцены.";
+        graphRun = new GraphInterpreter(graphRegistry).Run(graph);
+        console = graphRun.Success ? $"Play: сцена запущена; graph operations={graphRun.Operations}." : string.Join("\n", graphRun.Diagnostics);
     }
 
     private void StepPlay()
