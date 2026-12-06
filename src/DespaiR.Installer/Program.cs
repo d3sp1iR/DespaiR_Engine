@@ -111,7 +111,8 @@ static class Program
         string packageHash; await using (var stream = File.OpenRead(zip)) packageHash = Convert.ToHexString(await SHA256.HashDataAsync(stream, token)).ToLowerInvariant();
         using var archive = ZipFile.OpenRead(zip); var entries = ValidateArchive(archive);
         token.ThrowIfCancellationRequested();
-        string version = ReadPackageVersion(archive) ?? "local-sha256:" + packageHash;
+        string version = ReadPackageVersion(archive) ?? "package-" + packageHash[..12];
+        if (!IsSafeVersion(version)) throw new InvalidDataException("Package version contains unsupported path characters.");
         string parent = Path.GetDirectoryName(installDir)!; Directory.CreateDirectory(parent); CheckFreeSpace(parent, archive.Entries.Sum(e => Math.Max(0, e.Length)) * 2);
         string staging = Path.Combine(parent, ".despair-stage-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(staging);
         try
@@ -188,9 +189,26 @@ static class Program
 
     static string? ReadPackageVersion(ZipArchive archive)
     {
-        var entry = archive.GetEntry("distribution-manifest.json") ?? archive.GetEntry("package-manifest.json"); if (entry is null) return null;
-        using var reader = new StreamReader(entry.Open()); using var doc = JsonDocument.Parse(reader.ReadToEnd()); return doc.RootElement.TryGetProperty("version", out var v) ? v.GetString() : null;
+        var entry = archive.GetEntry("version.txt");
+        if (entry is not null)
+        {
+            using var reader = new StreamReader(entry.Open());
+            string version = reader.ReadToEnd().Trim();
+            if (IsSafeVersion(version)) return version;
+        }
+
+        entry = archive.GetEntry("distribution-manifest.json") ?? archive.GetEntry("package-manifest.json");
+        if (entry is null) return null;
+        using var manifestReader = new StreamReader(entry.Open());
+        using var doc = JsonDocument.Parse(manifestReader.ReadToEnd());
+        if (!doc.RootElement.TryGetProperty("version", out var value)) return null;
+        string? manifestVersion = value.GetString();
+        return manifestVersion is not null && IsSafeVersion(manifestVersion) ? manifestVersion : null;
     }
+
+    static bool IsSafeVersion(string value) => !string.IsNullOrWhiteSpace(value)
+        && value.Length <= 80
+        && value.All(ch => char.IsLetterOrDigit(ch) || ch is '.' or '-' or '_' or '+');
 
     static HashSet<string> ValidateArchive(ZipArchive archive)
     {
@@ -295,7 +313,15 @@ static class Program
     static void ReportInstalled(string dir, Action<string> report) { string f = Path.Combine(dir, "version.txt"); report(File.Exists(f) ? "Installed: " + File.ReadAllText(f).Trim() : "No managed installation found."); }
     static void LaunchHub(string dir) { string hub = Path.Combine(dir, "Hub", HubName); if (!File.Exists(hub)) throw new FileNotFoundException("Hub not found. Install the package first.", hub); Process.Start(new ProcessStartInfo(hub) { WorkingDirectory = Path.GetDirectoryName(hub)!, UseShellExecute = true }); }
     static void EnsureWritable(string dir) { string parent = Path.GetDirectoryName(dir)!; Directory.CreateDirectory(parent); string test = Path.Combine(parent, ".despair-write-" + Guid.NewGuid().ToString("N")); File.WriteAllText(test, ""); File.Delete(test); }
-    static void CheckFreeSpace(string path, long required) { var root = Path.GetPathRoot(path); if (root is not null && new DriveInfo(root).AvailableFreeSpace < required) throw new IOException("Not enough free disk space for the installation."); }
+    static void CheckFreeSpace(string path, long required)
+    {
+        var root = Path.GetPathRoot(path);
+        if (root is not null)
+        {
+            long available = new DriveInfo(root).AvailableFreeSpace;
+            if (available < required) throw new IOException($"Not enough free disk space for the installation. Missing {required - available:N0} bytes.");
+        }
+    }
     static ComponentSelection ParseComponents(string value) { var s = value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.OrdinalIgnoreCase); if (s.Any(x => x is not ("hub" or "editor" or "runtime"))) throw new ArgumentException("Components must be hub,editor,runtime."); return new(s.Contains("hub"), s.Contains("editor"), s.Contains("runtime")); }
     static void CreateShortcut(string target, string dir, Action<string> report) { try { string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory); if (string.IsNullOrWhiteSpace(desktop)) return; string link = Path.Combine(desktop, "DespaiR Engine.lnk"); if (File.Exists(link)) return; var t = Type.GetTypeFromProgID("WScript.Shell") ?? throw new InvalidOperationException(); dynamic shell = Activator.CreateInstance(t)!; dynamic shortcut = shell.CreateShortcut(link); shortcut.TargetPath = target; shortcut.WorkingDirectory = dir; shortcut.IconLocation = target + ",0"; shortcut.Save(); Marshal.FinalReleaseComObject(shortcut); Marshal.FinalReleaseComObject(shell); } catch (Exception ex) { report("Warning: shortcut was not created: " + ex.Message); } }
     static void TryDelete(string p, bool d) { try { if (d && Directory.Exists(p)) Directory.Delete(p, true); else if (!d && File.Exists(p)) File.Delete(p); } catch { } }
