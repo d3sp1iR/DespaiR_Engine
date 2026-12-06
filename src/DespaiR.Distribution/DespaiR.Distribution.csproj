@@ -4,4 +4,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
+  <PropertyGroup>
+    <DespairUpdatePublicKey Condition="'$(DespairUpdatePublicKey)' == ''">$(MSBuildProjectDirectory)/../../release/DespaiR-release-public.pem</DespairUpdatePublicKey>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(DespairUpdatePublicKey)' != ''">
+    <EmbeddedResource Include="$(DespairUpdatePublicKey)" LogicalName="DespaiR.UpdatePublicKey" />
+  </ItemGroup>
 </Project>

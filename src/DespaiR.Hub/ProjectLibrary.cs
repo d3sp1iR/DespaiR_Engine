@@ -69,12 +69,87 @@ public sealed class ProjectLibrary
         return Add(destination);
     }
 
+    public static bool IsLegacyStarter(HubProject project)
+    {
+        if (project.EngineVersion != "0.1") return false;
+        using var document = JsonDocument.Parse(File.ReadAllText(project.Path));
+        var root = document.RootElement;
+        return root.EnumerateObject().Count() == 5 &&
+            ReadString(root, "format") == "despair.project" &&
+            root.TryGetProperty("version", out var schemaVersion) &&
+            schemaVersion.ValueKind == JsonValueKind.Number && schemaVersion.TryGetInt32(out int version) && version == 1 &&
+            ReadString(root, "name") == project.Name &&
+            ReadString(root, "startScene") == "Scenes/start.scene.json" &&
+            !File.Exists(Path.Combine(Path.GetDirectoryName(project.Path)!, "Scenes", "start.scene.json"));
+    }
+
+    public HubProject RestoreLegacyStarter(HubProject original, string projectsRoot, string engineVersion)
+    {
+        if (!IsLegacyStarter(Read(original.Path)))
+            throw new InvalidDataException("Исходный проект изменился. Откройте его повторно.");
+        var safeName = string.Concat(original.Name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c))
+            .Trim().TrimEnd('.');
+        if (safeName.Length == 0) safeName = "Проект";
+        var folder = Path.Combine(projectsRoot, safeName + " (восстановлен)");
+        for (int index = 2; Directory.Exists(folder) || File.Exists(folder); index++)
+            folder = Path.Combine(projectsRoot, $"{safeName} (восстановлен {index})");
+        var restored = Create(folder, original.Name, engineVersion, false, null);
+        Remove(original);
+        return restored;
+    }
+
     public HubProject ChangeProject(HubProject project, string property, string value)
     {
         var document = JsonNode.Parse(File.ReadAllText(project.Path))!.AsObject();
         document[property] = property == "cover" ? CopyCover(Path.GetDirectoryName(project.Path)!, value) : value;
         WriteAtomic(project.Path, document.ToJsonString(JsonOptions));
         return Add(project.Path);
+    }
+
+    public HubProject CopyForVersion(HubProject project, string destination, string engineVersion)
+    {
+        if (File.Exists(destination) || Directory.Exists(destination))
+            throw new IOException("Папка копии уже существует.");
+        var source = Path.GetDirectoryName(project.Path)!;
+        var relative = Path.GetRelativePath(source, destination);
+        if (!Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            throw new IOException("Выберите папку вне исходного проекта.");
+        var metadata = JsonNode.Parse(File.ReadAllText(project.Path))!.AsObject();
+        if (metadata["version"]?.GetValue<int>() is > 1)
+            throw new InvalidDataException("Hub не может преобразовать более новый формат проекта.");
+        foreach (var key in metadata.Select(field => field.Key).Where(key => key.Equals("engineVersion", StringComparison.OrdinalIgnoreCase)).ToArray())
+            metadata.Remove(key);
+        metadata["engineVersion"] = engineVersion;
+        var parent = Path.GetDirectoryName(destination)!;
+        Directory.CreateDirectory(parent);
+        var stage = Path.Combine(parent, ".despair-copy-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            CopyTree(source, stage);
+            File.WriteAllText(Path.Combine(stage, "project.json"), metadata.ToJsonString(JsonOptions));
+            Directory.Move(stage, destination);
+        }
+        finally
+        {
+            if (Directory.Exists(stage)) Directory.Delete(stage, true);
+        }
+        return Add(destination);
+    }
+
+    private static void CopyTree(string source, string destination)
+    {
+        if ((File.GetAttributes(source) & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("Копирование через ссылку не поддерживается: " + source);
+        Directory.CreateDirectory(destination);
+        foreach (var entry in Directory.EnumerateFileSystemEntries(source))
+        {
+            var attributes = File.GetAttributes(entry);
+            var target = Path.Combine(destination, Path.GetFileName(entry));
+            if ((attributes & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Копирование через ссылку не поддерживается: " + entry);
+            if ((attributes & FileAttributes.Directory) != 0) CopyTree(entry, target);
+            else File.Copy(entry, target);
+        }
     }
 
     public void MarkOpened(HubProject project)
