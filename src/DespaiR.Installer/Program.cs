@@ -239,7 +239,13 @@ static class Program
 
     static void EnsureSafeToReplace(string dir)
     {
-        if (!Directory.Exists(dir)) return; string path = Path.Combine(dir, ManifestName); if (!File.Exists(path)) throw new InvalidOperationException("Refusing to replace a directory without an installer manifest; user files are protected.");
+        if (!Directory.Exists(dir)) return;
+        string path = Path.Combine(dir, ManifestName);
+        if (!File.Exists(path))
+        {
+            if (!Directory.EnumerateFileSystemEntries(dir).Any()) return;
+            throw new InvalidOperationException("Refusing to replace a directory without an installer manifest; user files are protected.");
+        }
         InstallManifest? m; try { m = JsonSerializer.Deserialize<InstallManifest>(File.ReadAllText(path)); } catch (Exception ex) { throw new InvalidOperationException("Installation manifest is damaged; refusing to replace it.", ex); }
         if (m is null || m.Files.Count == 0) throw new InvalidOperationException("Installation manifest is invalid.");
         var expected = new HashSet<string>(m.Files, StringComparer.OrdinalIgnoreCase); expected.Add(ManifestName); expected.Add("version.txt");
