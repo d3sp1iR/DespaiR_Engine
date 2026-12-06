@@ -13,6 +13,7 @@ internal sealed class EditorGame : Game
 {
     private readonly GraphicsDeviceManager graphics;
     private readonly IsometricGrid grid = new(32, 24);
+    private readonly GameUI gameUi = new();
     private readonly string? projectPath;
     private readonly string? launchError;
     private Scene scene = new();
@@ -71,6 +72,7 @@ internal sealed class EditorGame : Game
         pixel = new Texture2D(GraphicsDevice, 1, 1);
         pixel.SetData(new[] { Color.White });
         ui = new ImGuiRenderer(this);
+        gameUi.Canvas.Layout(viewportSize);
     }
 
     protected override void Update(GameTime gameTime)
@@ -81,6 +83,7 @@ internal sealed class EditorGame : Game
             camera.Pan((size - viewportSize) / 2f);
             camera.SetViewport(size);
             viewportSize = size;
+            gameUi.Canvas.Layout(size);
         }
 
         ui.BeginFrame(gameTime);
@@ -93,7 +96,9 @@ internal sealed class EditorGame : Game
 
         var mouse = Mouse.GetState();
         var mousePosition = new NumVector2(mouse.X, mouse.Y);
-        bool overUi = ImGui.GetIO().WantCaptureMouse || ImGui.IsWindowHovered(ImGuiHoveredFlags.AnyWindow);
+        bool gameUiHit = gameUi.Canvas.HitTest(mousePosition) is not null;
+        gameUi.HandlePointer(mousePosition, mouse.LeftButton == ButtonState.Pressed, mouse.LeftButton == ButtonState.Pressed && previousMouse.LeftButton == ButtonState.Released);
+        bool overUi = gameUiHit || ImGui.GetIO().WantCaptureMouse || ImGui.IsWindowHovered(ImGuiHoveredFlags.AnyWindow);
         bool overKeyboard = ImGui.GetIO().WantCaptureKeyboard;
         if (!IsActive) { draggingEntity = null; hovered = null; }
         else if (!isPlaying)
