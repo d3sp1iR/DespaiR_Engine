@@ -77,14 +77,18 @@ for source_name, exe_name in [
     ("Runtime", "DespaiR.Runtime.exe"),
 ]:
     source = work / source_name
+    executable = source / exe_name
+    if not executable.exists():
+        raise SystemExit(f"Publish did not produce {exe_name} in {source}")
+    shutil.copy2(executable, package_dir / exe_name)
     for item in source.rglob("*"):
-        if item.is_dir():
+        if item.is_dir() or item == executable:
             continue
         relative = item.relative_to(source)
         # Keep the three launchers flat and retain every self-contained publish's
         # native/runtime payload in its own directory. Different DesktopGL
         # publishes can contain same-named but different native files.
-        target = package_dir / (exe_name if relative.name.lower() == exe_name.lower() else source_name / relative)
+        target = package_dir / (source_name / relative)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(item, target)
 

@@ -120,7 +120,8 @@ static class Program
             ZipFile.ExtractToDirectory(zip, staging); token.ThrowIfCancellationRequested();
             string hub = Path.Combine(staging, "Hub"), engine = Path.Combine(staging, "Engines", version, "win-x64"); Directory.CreateDirectory(hub); Directory.CreateDirectory(engine);
             MoveComponentFiles(staging, hub, engine, selection);
-            if (selection.Hub && !File.Exists(Path.Combine(hub, HubName))) throw new InvalidDataException("The selected package does not contain DespaiR.Hub.exe.");
+            if (selection.Hub && !File.Exists(Path.Combine(hub, HubName)))
+                throw new InvalidDataException($"The selected package does not contain {HubName} after extraction. Ensure the matching M5 ZIP is beside Setup and that Hub is selected.");
             if (selection.Editor && !File.Exists(Path.Combine(engine, EditorName))) throw new InvalidDataException("The selected package does not contain DespaiR.Editor.exe.");
             if (selection.Runtime && !File.Exists(Path.Combine(engine, RuntimeName))) throw new InvalidDataException("The selected package does not contain DespaiR.Runtime.exe.");
             var files = Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(staging, f).Replace(Path.DirectorySeparatorChar, '/')).Order(StringComparer.Ordinal).ToArray();
