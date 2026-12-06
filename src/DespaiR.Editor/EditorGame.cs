@@ -103,6 +103,7 @@ internal sealed class EditorGame : Game
             if (!overUi && wheelDelta != 0)
                 camera.ZoomAt(Math.Clamp(camera.Zoom * MathF.Pow(1.15f, wheelDelta / 120f), 0.25f, 4f), mousePosition);
             hovered = overUi ? null : grid.ScreenToGrid(mousePosition, camera);
+            if (hovered is { } cell && !scene.TileMap.Contains(cell.X, cell.Y)) hovered = null;
 
             if (!overUi && mouse.LeftButton == ButtonState.Pressed && hovered is { } paintCell && HitEntity(mousePosition) is null)
             {
@@ -110,7 +111,7 @@ internal sealed class EditorGame : Game
                 stroke.Add((paintCell.X, paintCell.Y, selectedTile));
                 painting = true;
             }
-            if (!overUi && mouse.LeftButton == ButtonState.Released && previousMouse.LeftButton == ButtonState.Pressed && painting)
+            if (mouse.LeftButton == ButtonState.Released && previousMouse.LeftButton == ButtonState.Pressed && painting)
             {
                 history.PaintStroke(stroke); stroke.Clear(); painting = false; dirty = true;
             }
@@ -118,13 +119,13 @@ internal sealed class EditorGame : Game
             {
                 var hit = HitEntity(mousePosition);
                 if (hit is { } entity) { selected = entity; draggingEntity = entity; }
-                else if (hovered is { } cell) { selected = history.CreateEntity(new NumVector2(cell.X, cell.Y)); dirty = true; console = $"Создана сущность {selected.Value}."; }
+                else if (hovered is { } entityCell) { selected = history.CreateEntity(new NumVector2(entityCell.X, entityCell.Y)); dirty = true; console = $"Создана сущность {selected.Value}."; }
             }
             if (draggingEntity is { } dragged && mouse.LeftButton == ButtonState.Released && previousMouse.LeftButton == ButtonState.Pressed)
             {
-                if (hovered is { } cell && scene.Exists(dragged))
+                if (hovered is { } moveCell && scene.Exists(dragged))
                 {
-                    history.MoveEntity(dragged, new System.Numerics.Vector2(cell.X, cell.Y));
+                    history.MoveEntity(dragged, new System.Numerics.Vector2(moveCell.X, moveCell.Y));
                     dirty = true;
                     console = $"Перемещена сущность {dragged}.";
                 }
@@ -347,7 +348,7 @@ internal sealed class EditorGame : Game
     {
         GraphicsDevice.Clear(new Color(28, 31, 38));
         spriteBatch.Begin(samplerState: SamplerState.PointClamp);
-        for (int y = 0; y < grid.Rows; y++) for (int x = 0; x < grid.Columns; x++)
+        for (int y = 0; y < scene.TileMap.Height; y++) for (int x = 0; x < scene.TileMap.Width; x++)
         {
             var tile = scene.TileMap[x, y].Type;
             DrawTile(x, y, tile switch { TileType.Grass => new Color(70, 145, 75), TileType.Tree => new Color(40, 100, 55), TileType.Hero => new Color(210, 170, 55), _ => new Color(104, 119, 137) });

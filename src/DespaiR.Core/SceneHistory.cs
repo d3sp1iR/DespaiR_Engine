@@ -147,7 +147,6 @@ public sealed class SceneHistory
         public IHistoryOperation Repeat(Scene scene)
         {
             var repeated = changes.Select(c => (c.X, c.Y, c.After.Type));
-            scene.TileMap.GetType();
             var copy = new List<TileChange>();
             foreach (var (x, y, type) in repeated)
             {
