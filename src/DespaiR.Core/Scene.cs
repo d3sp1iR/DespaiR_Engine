@@ -40,6 +40,7 @@ public sealed class Scene
     private readonly Queue<ISceneCommand> commands = new();
     private readonly Dictionary<EntityId, Movement> movements = new();
     private ulong nextEntityId = 1;
+    public TileMap TileMap { get; internal set; } = new();
 
     public int EntityCount => positions.Count;
     public int PendingCommandCount => commands.Count;

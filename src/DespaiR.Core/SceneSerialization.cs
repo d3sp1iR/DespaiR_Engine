@@ -24,7 +24,7 @@ public sealed class UnknownSceneFormatException : SceneSerializationException
 public static class SceneSerializer
 {
     public const string Format = "despair.scene";
-    public const int CurrentVersion = 1;
+    public const int CurrentVersion = 2;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -85,7 +85,13 @@ public static class SceneSerializer
                     Id = pair.Key.Value.ToString(System.Globalization.CultureInfo.InvariantCulture),
                     Position = new PositionResource { X = pair.Value.Value.X, Y = pair.Value.Value.Y }
                 })
-                .ToList()
+                .ToList(),
+            TileMap = new TileMapResource
+            {
+                Width = scene.TileMap.Width,
+                Height = scene.TileMap.Height,
+                Cells = scene.TileMap.Enumerate().Select(c => new TileResource { X = c.X, Y = c.Y, Type = c.Cell.Type }).ToList()
+            }
         };
 
         var fullPath = Path.GetFullPath(path);
@@ -132,13 +138,29 @@ public static class SceneSerializer
                 throw new UnknownSceneFormatException($"Scene file '{path}' has unknown format '{format}'.");
 
             var version = RequiredInt(root, "version", path);
-            if (version != CurrentVersion)
-                throw new UnknownSceneFormatException($"Scene file '{path}' uses unsupported format version {version}; supported version is {CurrentVersion}.");
+            if (version is < 1 or > CurrentVersion)
+                throw new UnknownSceneFormatException($"Scene file '{path}' uses unsupported format version {version}; supported versions are 1 and {CurrentVersion}.");
 
             if (!root.TryGetProperty("entities", out var entities) || entities.ValueKind != JsonValueKind.Array)
                 throw Invalid(path, "'entities' must be an array");
 
             var scene = new Scene();
+            if (version >= 2 && root.TryGetProperty("tileMap", out var tileMap))
+            {
+                if (tileMap.ValueKind != JsonValueKind.Object || !tileMap.TryGetProperty("width", out var width) || !width.TryGetInt32(out var w) || !tileMap.TryGetProperty("height", out var height) || !height.TryGetInt32(out var h))
+                    throw Invalid(path, "'tileMap' must contain positive width and height");
+                try { scene.TileMap = new TileMap(w, h); }
+                catch (ArgumentOutOfRangeException) { throw Invalid(path, "tile map dimensions must be positive"); }
+                if (tileMap.TryGetProperty("cells", out var cells) && cells.ValueKind == JsonValueKind.Array)
+                    foreach (var cell in cells.EnumerateArray())
+                    {
+                        var x = RequiredInt(cell, "x", path); var y = RequiredInt(cell, "y", path);
+                        var type = cell.TryGetProperty("type", out var typeValue) && typeValue.ValueKind == JsonValueKind.String && Enum.TryParse<TileType>(typeValue.GetString(), out var parsed)
+                            ? parsed : (TileType)RequiredInt(cell, "type", path);
+                        if (!scene.TileMap.Contains(x, y) || !Enum.IsDefined(type)) throw Invalid(path, "tile cell is invalid");
+                        scene.TileMap[x, y] = new TileCell(type);
+                    }
+            }
             var ids = new HashSet<EntityId>();
             foreach (var item in entities.EnumerateArray())
             {
@@ -210,6 +232,21 @@ public static class SceneSerializer
         public string Format { get; set; } = "";
         public int Version { get; set; }
         public List<EntityResource> Entities { get; set; } = [];
+        public TileMapResource? TileMap { get; set; }
+    }
+
+    private sealed class TileMapResource
+    {
+        public int Width { get; set; }
+        public int Height { get; set; }
+        public List<TileResource> Cells { get; set; } = [];
+    }
+
+    private sealed class TileResource
+    {
+        public int X { get; set; }
+        public int Y { get; set; }
+        public TileType Type { get; set; }
     }
 
     private sealed class EntityResource

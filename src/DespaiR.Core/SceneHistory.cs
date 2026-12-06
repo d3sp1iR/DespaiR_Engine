@@ -52,6 +52,22 @@ public sealed class SceneHistory
     public void Move(EntityId entity, Vector2 position, CancellationToken cancellationToken = default) =>
         MoveEntity(entity, position, cancellationToken);
 
+    public void PaintStroke(IEnumerable<(int X, int Y, TileType Type)> cells, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var changes = new List<TileChange>();
+        var seen = new HashSet<(int X, int Y)>();
+        foreach (var paint in cells)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!Scene.TileMap.Contains(paint.X, paint.Y) || !seen.Add((paint.X, paint.Y))) continue;
+            var before = Scene.TileMap[paint.X, paint.Y];
+            var after = new TileCell(paint.Type);
+            if (before != after) { Scene.TileMap[paint.X, paint.Y] = after; changes.Add(new(paint.X, paint.Y, before, after)); }
+        }
+        if (changes.Count != 0) { undo.Add(new TileStrokeOperation(changes)); redo.Clear(); }
+    }
+
     public bool Undo(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -119,6 +135,28 @@ public sealed class SceneHistory
                 throw new InvalidOperationException($"Entity {Entity} does not exist.");
             scene.DestroyEntity(Entity);
             return new DeleteOperation(Entity, current.Value);
+        }
+    }
+
+    private readonly record struct TileChange(int X, int Y, TileCell Before, TileCell After);
+
+    private sealed class TileStrokeOperation(List<TileChange> changes) : IHistoryOperation
+    {
+        public void Undo(Scene scene) { foreach (var c in changes) scene.TileMap[c.X, c.Y] = c.Before; }
+        public void Redo(Scene scene) { foreach (var c in changes) scene.TileMap[c.X, c.Y] = c.After; }
+        public IHistoryOperation Repeat(Scene scene)
+        {
+            var repeated = changes.Select(c => (c.X, c.Y, c.After.Type));
+            scene.TileMap.GetType();
+            var copy = new List<TileChange>();
+            foreach (var (x, y, type) in repeated)
+            {
+                var before = scene.TileMap[x, y];
+                var after = new TileCell(type);
+                scene.TileMap[x, y] = after;
+                copy.Add(new(x, y, before, after));
+            }
+            return new TileStrokeOperation(copy);
         }
     }
 

@@ -12,7 +12,7 @@ namespace DespaiR.Editor;
 internal sealed class EditorGame : Game
 {
     private readonly GraphicsDeviceManager graphics;
-    private readonly IsometricGrid grid = new();
+    private readonly IsometricGrid grid = new(32, 24);
     private readonly string? projectPath;
     private readonly string? launchError;
     private Scene scene = new();
@@ -31,6 +31,9 @@ internal sealed class EditorGame : Game
     private MouseState previousMouse;
     private KeyboardState previousKeyboard;
     private (int X, int Y)? hovered;
+    private TileType selectedTile = TileType.Grass;
+    private readonly List<(int X, int Y, TileType Type)> stroke = [];
+    private bool painting;
     private SpriteBatch spriteBatch = null!;
     private Texture2D pixel = null!;
     private ImGuiRenderer ui = null!;
@@ -101,16 +104,21 @@ internal sealed class EditorGame : Game
                 camera.ZoomAt(Math.Clamp(camera.Zoom * MathF.Pow(1.15f, wheelDelta / 120f), 0.25f, 4f), mousePosition);
             hovered = overUi ? null : grid.ScreenToGrid(mousePosition, camera);
 
-            if (!overUi && mouse.LeftButton == ButtonState.Pressed && previousMouse.LeftButton == ButtonState.Released)
+            if (!overUi && mouse.LeftButton == ButtonState.Pressed && hovered is { } paintCell)
+            {
+                if (previousMouse.LeftButton == ButtonState.Released) stroke.Clear();
+                stroke.Add((paintCell.X, paintCell.Y, selectedTile));
+                painting = true;
+            }
+            if (!overUi && mouse.LeftButton == ButtonState.Released && previousMouse.LeftButton == ButtonState.Pressed && painting)
+            {
+                history.PaintStroke(stroke); stroke.Clear(); painting = false; dirty = true;
+            }
+            if (!overUi && mouse.LeftButton == ButtonState.Pressed && previousMouse.LeftButton == ButtonState.Released && Keyboard.GetState().IsKeyDown(Keys.LeftShift))
             {
                 var hit = HitEntity(mousePosition);
                 if (hit is { } entity) { selected = entity; draggingEntity = entity; }
-                else if (hovered is { } cell)
-                {
-                    selected = history.CreateEntity(new System.Numerics.Vector2(cell.X, cell.Y));
-                    dirty = true;
-                    console = $"Создана сущность {selected.Value}.";
-                }
+                else if (hovered is { } cell) { selected = history.CreateEntity(new NumVector2(cell.X, cell.Y)); dirty = true; console = $"Создана сущность {selected.Value}."; }
             }
             if (draggingEntity is { } dragged && mouse.LeftButton == ButtonState.Released && previousMouse.LeftButton == ButtonState.Pressed)
             {
@@ -152,7 +160,7 @@ internal sealed class EditorGame : Game
         if (ImGui.Button("Redo")) Redo(); ImGui.SameLine();
         if (ImGui.Button("Repeat")) Repeat(); ImGui.SameLine();
         ImGui.Text(dirty ? "● Изменено" : "Сохранено"); ImGui.SameLine();
-        ImGui.Text($"{(scenePath is null ? "Без имени" : Path.GetFileName(scenePath))}  |  {scene.EntityCount} entities");
+        ImGui.Text($"{(scenePath is null ? "Без имени" : Path.GetFileName(scenePath))}  |  {scene.EntityCount} entities | map {scene.TileMap.Width}x{scene.TileMap.Height}");
         ImGui.End();
     }
 
@@ -162,6 +170,10 @@ internal sealed class EditorGame : Game
         ImGui.SetNextWindowSize(new NumVector2(270, 420), ImGuiCond.FirstUseEver);
         ImGui.Begin("Hierarchy");
         ImGui.Text("Scene"); ImGui.Separator();
+        ImGui.Text("Palette");
+        foreach (var tile in Enum.GetValues<TileType>()) { if (ImGui.RadioButton(tile.ToString(), selectedTile == tile)) selectedTile = tile; }
+        ImGui.TextDisabled("ЛКМ: paint/drag, Empty: erase; Shift+ЛКМ: entity");
+        ImGui.Separator();
         foreach (var id in scene.EntityIds.OrderBy(x => x))
         {
             bool isSelected = selected == id;
@@ -335,7 +347,11 @@ internal sealed class EditorGame : Game
     {
         GraphicsDevice.Clear(new Color(28, 31, 38));
         spriteBatch.Begin(samplerState: SamplerState.PointClamp);
-        for (int y = 0; y < grid.Rows; y++) for (int x = 0; x < grid.Columns; x++) DrawTile(x, y, new Color(104, 119, 137));
+        for (int y = 0; y < grid.Rows; y++) for (int x = 0; x < grid.Columns; x++)
+        {
+            var tile = scene.TileMap[x, y].Type;
+            DrawTile(x, y, tile switch { TileType.Grass => new Color(70, 145, 75), TileType.Tree => new Color(40, 100, 55), TileType.Hero => new Color(210, 170, 55), _ => new Color(104, 119, 137) });
+        }
         if (hovered is { } h && hovered != null) DrawTile(h.X, h.Y, new Color(95, 220, 220));
         if (selected is { } s && scene.TryGetPosition(s, out var pos)) DrawEntity(pos.Value, new Color(255, 195, 72));
         foreach (var id in scene.EntityIds)
