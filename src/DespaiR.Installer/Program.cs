@@ -69,6 +69,7 @@ static class Program
         string installDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(requestedInstallDir));
         if (Path.GetDirectoryName(installDir) is null) throw new ArgumentException("The installation directory cannot be a drive root.");
         void Report(string s) { progress?.Invoke(s); if (progress is null) Console.WriteLine(s); }
+        installDir = ResolveInstallDirectory(installDir, mode, Report);
         Report($"DespaiR Engine installer\nInstallation: {installDir}");
         using var mutex = new Mutex(false, "Local\\DespaiR.Engine.Installer." + Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(installDir))));
         if (!mutex.WaitOne(TimeSpan.Zero)) throw new InvalidOperationException("Another installer operation is already running for this installation.");
@@ -216,6 +217,24 @@ static class Program
         var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var e in archive.Entries) { string p = e.FullName.Replace('\\', '/'); if (string.IsNullOrWhiteSpace(p) || p.StartsWith('/') || Path.IsPathRooted(p) || p.Split('/').Any(x => x == "..")) throw new InvalidDataException("Package contains an unsafe path."); if (p.EndsWith('/')) continue; if (!files.Add(p)) throw new InvalidDataException("Package contains duplicate files."); using var s = e.Open(); if (e.Length > 0) { using var sha = SHA256.Create(); _ = sha.ComputeHash(s); } }
         return files;
+    }
+
+    static string ResolveInstallDirectory(string requested, string mode, Action<string> report)
+    {
+        if (mode is "--launch" or "--check" or "--uninstall" or "--uninstall-hub" || mode.StartsWith("--uninstall-version:", StringComparison.Ordinal))
+            return requested;
+        if (!Directory.Exists(requested)) return requested;
+        string manifest = Path.Combine(requested, ManifestName);
+        if (File.Exists(manifest)) return requested;
+        if (!Directory.EnumerateFileSystemEntries(requested).Any()) return requested;
+        string nested = Path.Combine(requested, "DespaiR Engine");
+        if (!Directory.Exists(nested))
+        {
+            report("Selected folder is not an existing DespaiR installation. Installing into: " + nested);
+            return nested;
+        }
+        if (File.Exists(Path.Combine(nested, ManifestName))) return nested;
+        throw new InvalidOperationException("The selected folder contains files but is not a DespaiR installation. Choose an empty folder or an existing installation directory.");
     }
 
     static void EnsureSafeToReplace(string dir)
