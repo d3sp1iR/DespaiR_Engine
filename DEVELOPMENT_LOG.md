@@ -1,5 +1,14 @@
 # Журнал разработки DespaiR Engine
 
+## 2026-12-06 — M3 и M4 UI/Graph foundation
+
+- Реализована graphics-independent GameUI: Canvas, Panel, Text, Button, anchors, layout, visibility/enabled, topmost hit testing, pointer states и зарегистрированные actions.
+- Добавлена версия JSON `despair.game-ui` и тесты UI; Editor учитывает приоритет игрового UI над миром.
+- Реализована M4 foundation DespaiR Graph: типизированные порты, узлы, связи, registry, validation, cycle detection, deterministic interpreter, action callbacks, step limit и JSON `.drgraph`.
+- Editor получил Graph-панель с загрузкой, Validate, Run и созданием constant.float.
+- Добавлены тесты Graph: диагностика неизвестных узлов/портов/циклов, arithmetic, branch, action, step limit и round-trip.
+- Проверка: `dotnet build DespaiR.sln` — 0 ошибок; `dotnet test` — 47 Core и 12 Distribution.
+
 ## 2026-12-06 — M3 Play/Pause/Step/Stop
 
 - Начат этап M3 по ТЗ: Editor получил Play, Pause/Resume, Step и Stop.

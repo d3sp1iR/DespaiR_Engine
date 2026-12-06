@@ -43,6 +43,11 @@ internal sealed class EditorGame : Game
     private ImGuiRenderer ui = null!;
     private Camera camera = null!;
     private NumVector2 viewportSize;
+    private GraphDocument graph = new();
+    private GraphValidationResult graphValidation = new([]);
+    private GraphRunResult? graphRun;
+    private string? graphPath;
+    private bool graphPanel = true;
 
     public EditorGame(string? projectPath, string? launchError)
     {
@@ -91,6 +96,7 @@ internal sealed class EditorGame : Game
         DrawHierarchy();
         DrawInspector();
         DrawConsole();
+        DrawGraphPanel();
         if (saveAsPopup) DrawSaveAsPopup();
         if (closeRequested) DrawClosePopup();
 
@@ -237,6 +243,30 @@ internal sealed class EditorGame : Game
             ImGui.TextWrapped(isPlaying ? "Редактирование отключено во время Play." : "ЛКМ по сущности — выбрать и перетащить. ЛКМ по пустой клетке — создать.");
             if (ImGui.Button("Delete entity") && !isPlaying) DeleteSelected();
         }
+        ImGui.End();
+    }
+
+    private void DrawGraphPanel()
+    {
+        if (!graphPanel) return;
+        ImGui.SetNextWindowPos(new NumVector2(300, 54), ImGuiCond.FirstUseEver);
+        ImGui.SetNextWindowSize(new NumVector2(430, 300), ImGuiCond.FirstUseEver);
+        ImGui.Begin("Graph");
+        ImGui.Text($"Graph {graph.Id[..Math.Min(8, graph.Id.Length)]} | {graph.Nodes.Count} nodes");
+        if (ImGui.Button("Load .drgraph") && projectPath is not null)
+        {
+            var candidate = Directory.Exists(projectPath) ? Directory.GetFiles(projectPath, "*.drgraph", SearchOption.AllDirectories).OrderBy(x => x).FirstOrDefault() : null;
+            if (candidate is not null) try { graph = GraphSerializer.Load(candidate); graphPath = candidate; graphValidation = graph.Validate(); console = graphValidation.IsValid ? $"Graph loaded: {Path.GetFileName(candidate)}" : string.Join("\\n", graphValidation.Diagnostics); } catch (Exception ex) { console = ex.Message; }
+        }
+        ImGui.SameLine();
+        if (ImGui.Button("Validate")) { graphValidation = graph.Validate(); console = graphValidation.IsValid ? "Graph is valid." : string.Join("\\n", graphValidation.Diagnostics); }
+        ImGui.SameLine();
+        if (ImGui.Button("Run")) { graphRun = new GraphInterpreter().Run(graph); console = graphRun.Success ? $"Graph ran ({graphRun.Operations} operations)." : string.Join("\\n", graphRun.Diagnostics); }
+        ImGui.SameLine();
+        if (ImGui.Button("+ Constant") && !isPlaying) { graph.AddNode("constant.float"); graphValidation = graph.Validate(); }
+        if (graphPath is not null) { ImGui.TextDisabled(graphPath); }
+        foreach (var node in graph.Nodes.OrderBy(n => n.Id)) ImGui.BulletText($"{node.Type} [{node.Id[..Math.Min(8, node.Id.Length)]}] ({node.X:0},{node.Y:0})");
+        if (!graphValidation.IsValid) foreach (var error in graphValidation.Diagnostics) ImGui.TextColored(new NumVector4(1, .35f, .25f, 1), error.ToString());
         ImGui.End();
     }
 
