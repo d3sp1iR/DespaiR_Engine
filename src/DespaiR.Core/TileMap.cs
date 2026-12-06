@@ -41,6 +41,14 @@ public sealed class TileMap
     public TileCell Get(int x, int y) => this[x, y];
     public void Set(int x, int y, TileCell cell) => this[x, y] = cell;
 
+    /// <summary>Creates an independent copy of the tile data.</summary>
+    public TileMap Clone()
+    {
+        var copy = new TileMap(Width, Height);
+        Array.Copy(cells, copy.cells, cells.Length);
+        return copy;
+    }
+
     internal IEnumerable<(int X, int Y, TileCell Cell)> Enumerate()
     {
         for (var y = 0; y < Height; y++)

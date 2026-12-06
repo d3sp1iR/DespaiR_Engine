@@ -8,6 +8,25 @@ public sealed class SimulationTests
     private static readonly TimeSpan Tick = TimeSpan.FromMilliseconds(10);
 
     [Fact]
+    public void CloneIsIndependentIncludingTileMapAndQueuedSimulationState()
+    {
+        var source = new Scene();
+        var entity = source.CreateEntity(new(1, 2));
+        source.TileMap[1, 1] = new TileCell(TileType.Tree);
+        source.Enqueue(new MoveEntityCommand(entity, new(3, 4)));
+
+        var runtime = source.Clone();
+        runtime.SetPosition(entity, new(9, 9));
+        runtime.TileMap[1, 1] = new TileCell(TileType.Grass);
+        runtime.Simulate(Tick);
+
+        Assert.Equal(new Vector2(1, 2), source.GetPositionValue(entity));
+        Assert.Equal(TileType.Tree, source.TileMap[1, 1].Type);
+        Assert.Equal(new Vector2(12, 13), runtime.GetPositionValue(entity));
+        Assert.Equal(1, source.PendingCommandCount);
+    }
+
+    [Fact]
     public void EntityIdsRemainStableAndAreNotReused()
     {
         var scene = new Scene();

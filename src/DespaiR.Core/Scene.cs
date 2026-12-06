@@ -48,6 +48,16 @@ public sealed class Scene
     internal IReadOnlyDictionary<EntityId, Position> Entities => positions;
     public IReadOnlyCollection<EntityId> EntityIds => positions.Keys;
 
+    /// <summary>Creates a detached runtime snapshot, including entities, movement and tiles.</summary>
+    public Scene Clone()
+    {
+        var copy = new Scene { TileMap = TileMap.Clone(), nextEntityId = nextEntityId };
+        foreach (var (entity, position) in positions) copy.positions.Add(entity, position);
+        foreach (var (entity, movement) in movements) copy.movements.Add(entity, movement);
+        foreach (var command in commands) copy.commands.Enqueue(command);
+        return copy;
+    }
+
     public EntityId CreateEntity(Vector2 position = default)
     {
         if (nextEntityId == 0) throw new InvalidOperationException("Entity ID space exhausted.");

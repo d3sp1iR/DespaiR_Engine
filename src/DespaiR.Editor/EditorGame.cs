@@ -17,6 +17,9 @@ internal sealed class EditorGame : Game
     private readonly string? launchError;
     private Scene scene = new();
     private SceneHistory history = null!;
+    private Scene? editScene;
+    private SimulationClock? simulationClock;
+    private bool isPlaying;
     private string? scenePath;
     private string status = "Новая сцена";
     private string console = "Готово.";
@@ -93,7 +96,7 @@ internal sealed class EditorGame : Game
         bool overUi = ImGui.GetIO().WantCaptureMouse || ImGui.IsWindowHovered(ImGuiHoveredFlags.AnyWindow);
         bool overKeyboard = ImGui.GetIO().WantCaptureKeyboard;
         if (!IsActive) { draggingEntity = null; hovered = null; }
-        else
+        else if (!isPlaying)
         {
             if (mouse.MiddleButton == ButtonState.Pressed && previousMouse.MiddleButton == ButtonState.Released && !overUi)
                 draggingEntity = null;
@@ -139,11 +142,14 @@ internal sealed class EditorGame : Game
         {
             if (Pressed(keyboard, previousKeyboard, Keys.Z) && ctrl) Undo();
             if (Pressed(keyboard, previousKeyboard, Keys.Y) && ctrl) Redo();
-            if (Pressed(keyboard, previousKeyboard, Keys.S) && ctrl) Save();
-            if (Pressed(keyboard, previousKeyboard, Keys.Delete)) DeleteSelected();
+            if (Pressed(keyboard, previousKeyboard, Keys.S) && ctrl && !isPlaying) Save();
+            if (Pressed(keyboard, previousKeyboard, Keys.Delete) && !isPlaying) DeleteSelected();
         }
         previousKeyboard = keyboard;
         previousMouse = mouse;
+
+        if (isPlaying && simulationClock is { IsPaused: false } clock)
+            clock.Advance(gameTime.ElapsedGameTime, scene);
         base.Update(gameTime);
     }
 
@@ -154,13 +160,31 @@ internal sealed class EditorGame : Game
         ImGui.SetNextWindowPos(new NumVector2(0, 0), ImGuiCond.Always);
         ImGui.SetNextWindowSize(new NumVector2(viewportSize.X, 42), ImGuiCond.Always);
         ImGui.Begin("##Toolbar", ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoResize);
-        if (ImGui.Button("New")) NewScene(); ImGui.SameLine();
-        if (ImGui.Button("Save")) Save(); ImGui.SameLine();
-        if (ImGui.Button("Save As")) saveAsPopup = true; ImGui.SameLine();
-        if (ImGui.Button("Undo")) Undo(); ImGui.SameLine();
-        if (ImGui.Button("Redo")) Redo(); ImGui.SameLine();
-        if (ImGui.Button("Repeat")) Repeat(); ImGui.SameLine();
-        ImGui.Text(dirty ? "● Изменено" : "Сохранено"); ImGui.SameLine();
+        if (ImGui.Button("New") && !isPlaying) NewScene(); ImGui.SameLine();
+        if (ImGui.Button("Save") && !isPlaying) Save(); ImGui.SameLine();
+        if (ImGui.Button("Save As") && !isPlaying) saveAsPopup = true; ImGui.SameLine();
+        if (ImGui.Button("Undo") && !isPlaying) Undo(); ImGui.SameLine();
+        if (ImGui.Button("Redo") && !isPlaying) Redo(); ImGui.SameLine();
+        if (ImGui.Button("Repeat") && !isPlaying) Repeat(); ImGui.SameLine();
+        ImGui.Separator(); ImGui.SameLine();
+        if (!isPlaying)
+        {
+            if (ImGui.Button("Play")) StartPlay();
+        }
+        else
+        {
+            if (ImGui.Button(simulationClock?.IsPaused == true ? "Resume" : "Pause"))
+            {
+                if (simulationClock!.IsPaused) simulationClock.Resume(); else simulationClock.Pause();
+                status = simulationClock.IsPaused ? "Пауза" : "Игра запущена";
+            }
+            ImGui.SameLine();
+            if (ImGui.Button("Step")) StepPlay();
+            ImGui.SameLine();
+            if (ImGui.Button("Stop")) StopPlay();
+        }
+        ImGui.SameLine();
+        ImGui.Text(isPlaying ? $"▶ {status} | шаг {simulationClock?.StepCount ?? 0}" : (dirty ? "● Изменено" : "Сохранено")); ImGui.SameLine();
         ImGui.Text($"{(scenePath is null ? "Без имени" : Path.GetFileName(scenePath))}  |  {scene.EntityCount} entities | map {scene.TileMap.Width}x{scene.TileMap.Height}");
         ImGui.End();
     }
@@ -181,12 +205,12 @@ internal sealed class EditorGame : Game
             if (ImGui.Selectable($"Entity {id}", isSelected)) selected = id;
         }
         ImGui.Separator();
-        if (ImGui.Button("+ Entity"))
+        if (ImGui.Button("+ Entity") && !isPlaying)
         {
             selected = history.CreateEntity(); dirty = true;
         }
         ImGui.SameLine();
-        if (ImGui.Button("Delete")) DeleteSelected();
+        if (ImGui.Button("Delete") && !isPlaying) DeleteSelected();
         ImGui.End();
     }
 
@@ -201,12 +225,12 @@ internal sealed class EditorGame : Game
         {
             ImGui.Text($"Entity {id}"); ImGui.Separator();
             var value = new NumVector2(position.Value.X, position.Value.Y);
-            if (ImGui.DragFloat2("Position", ref value, 0.05f) && float.IsFinite(value.X) && float.IsFinite(value.Y))
+            if (!isPlaying && ImGui.DragFloat2("Position", ref value, 0.05f) && float.IsFinite(value.X) && float.IsFinite(value.Y))
             {
                 history.MoveEntity(id, value); dirty = true;
             }
-            ImGui.TextWrapped("ЛКМ по сущности — выбрать и перетащить. ЛКМ по пустой клетке — создать.");
-            if (ImGui.Button("Delete entity")) DeleteSelected();
+            ImGui.TextWrapped(isPlaying ? "Редактирование отключено во время Play." : "ЛКМ по сущности — выбрать и перетащить. ЛКМ по пустой клетке — создать.");
+            if (ImGui.Button("Delete entity") && !isPlaying) DeleteSelected();
         }
         ImGui.End();
     }
@@ -264,13 +288,45 @@ internal sealed class EditorGame : Game
         }
     }
 
-    private void Undo() { if (history.Undo()) { dirty = true; console = "Undo."; } }
-    private void Redo() { if (history.Redo()) { dirty = true; console = "Redo."; } }
-    private void Repeat() { if (history.Repeat()) { dirty = true; console = "Repeat."; } }
+    private void StartPlay()
+    {
+        if (isPlaying) return;
+        editScene = scene;
+        scene = scene.Clone();
+        simulationClock = new SimulationClock(TimeSpan.FromSeconds(1d / 60d));
+        isPlaying = true;
+        status = "Игра запущена";
+        console = "Play: запущена независимая копия сцены.";
+    }
+
+    private void StepPlay()
+    {
+        if (!isPlaying || simulationClock is null) return;
+        if (!simulationClock.IsPaused) simulationClock.Pause();
+        simulationClock.Step(scene);
+        status = "Пауза";
+    }
+
+    private void StopPlay()
+    {
+        if (!isPlaying) return;
+        scene = editScene ?? scene;
+        editScene = null;
+        simulationClock = null;
+        isPlaying = false;
+        history = new SceneHistory(scene);
+        if (selected is { } id && !scene.Exists(id)) selected = null;
+        status = "Редактирование";
+        console = "Stop: изменения игровой копии отброшены.";
+    }
+
+    private void Undo() { if (!isPlaying && history.Undo()) { dirty = true; console = "Undo."; } }
+    private void Redo() { if (!isPlaying && history.Redo()) { dirty = true; console = "Redo."; } }
+    private void Repeat() { if (!isPlaying && history.Repeat()) { dirty = true; console = "Repeat."; } }
 
     private void DeleteSelected()
     {
-        if (selected is { } id && history.DeleteEntity(id))
+        if (!isPlaying && selected is { } id && history.DeleteEntity(id))
         {
             selected = null; dirty = true; console = $"Удалена сущность {id}.";
         }
@@ -284,6 +340,7 @@ internal sealed class EditorGame : Game
 
     private bool Save()
     {
+        if (isPlaying) { console = "Остановите Play перед сохранением."; return false; }
         if (scenePath is null) { saveAsPopup = true; return false; }
         try
         {
