@@ -524,6 +524,7 @@ internal sealed class EditorGame : Game
             if (id != selected && scene.TryGetPosition(id, out var entityPos)) DrawEntity(entityPos.Value, new Color(220, 100, 130));
         spriteBatch.End();
         ui.EndFrame();
+        ui.RenderDrawData();
         base.Draw(gameTime);
     }
 

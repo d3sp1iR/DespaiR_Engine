@@ -99,6 +99,10 @@ internal sealed class ImGuiRenderer : IDisposable
         if (!frameBegun) return;
         frameBegun = false;
         ImGui.Render();
+    }
+
+    public void RenderDrawData()
+    {
         var drawData = ImGui.GetDrawData();
         if (drawData.DisplaySize.X <= 0 || drawData.DisplaySize.Y <= 0) return;
         effect.Projection = Matrix.CreateOrthographicOffCenter(drawData.DisplayPos.X, drawData.DisplayPos.X + drawData.DisplaySize.X,
