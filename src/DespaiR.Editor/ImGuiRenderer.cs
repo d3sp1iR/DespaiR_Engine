@@ -15,6 +15,7 @@ internal sealed class ImGuiRenderer : IDisposable
     private readonly RasterizerState rasterizer = new() { CullMode = CullMode.None, ScissorTestEnable = true };
     private Texture2D fontTexture = null!;
     private int wheel;
+    private bool frameBegun;
     private bool disposed;
 
     public ImGuiRenderer(Game game)
@@ -60,6 +61,8 @@ internal sealed class ImGuiRenderer : IDisposable
 
     public void BeginFrame(GameTime time)
     {
+        if (disposed) throw new ObjectDisposedException(nameof(ImGuiRenderer));
+        if (frameBegun) return;
         var io = ImGui.GetIO();
         io.DisplaySize = new NumVector2(device.PresentationParameters.BackBufferWidth, device.PresentationParameters.BackBufferHeight);
         io.DisplayFramebufferScale = NumVector2.One;
@@ -78,6 +81,7 @@ internal sealed class ImGuiRenderer : IDisposable
         foreach (var (key, imguiKey) in KeyMap)
             io.AddKeyEvent(imguiKey, keyboard.IsKeyDown(key));
         ImGui.NewFrame();
+        frameBegun = true;
     }
 
     private static readonly (Keys, ImGuiKey)[] KeyMap = [
@@ -92,6 +96,8 @@ internal sealed class ImGuiRenderer : IDisposable
 
     public void EndFrame()
     {
+        if (!frameBegun) return;
+        frameBegun = false;
         ImGui.Render();
         var drawData = ImGui.GetDrawData();
         if (drawData.DisplaySize.X <= 0 || drawData.DisplaySize.Y <= 0) return;
