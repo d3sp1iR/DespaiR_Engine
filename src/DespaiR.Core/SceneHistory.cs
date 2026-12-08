@@ -23,7 +23,7 @@ public sealed class SceneHistory
     {
         cancellationToken.ThrowIfCancellationRequested();
         var id = Scene.CreateEntity(position);
-        undo.Add(new CreateOperation(id, position));
+        undo.Add(new CreateOperation(id, position, Scene.GetName(id)));
         redo.Clear();
         return id;
     }
@@ -32,8 +32,9 @@ public sealed class SceneHistory
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!Scene.TryGetPosition(entity, out var position)) return false;
+        var name = Scene.GetName(entity);
         Scene.DestroyEntity(entity);
-        undo.Add(new DeleteOperation(entity, position.Value));
+        undo.Add(new DeleteOperation(entity, position.Value, name));
         redo.Clear();
         return true;
     }
@@ -51,6 +52,23 @@ public sealed class SceneHistory
 
     public void Move(EntityId entity, Vector2 position, CancellationToken cancellationToken = default) =>
         MoveEntity(entity, position, cancellationToken);
+
+    public EntityId DuplicateEntity(EntityId entity, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var copy = Scene.DuplicateEntity(entity);
+        undo.Add(new CreateOperation(copy, Scene.GetPositionValue(copy), Scene.GetName(copy)));
+        redo.Clear();
+        return copy;
+    }
+
+    public void RenameEntity(EntityId entity, string name, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var oldName = Scene.GetName(entity);
+        Scene.SetName(entity, name);
+        if (oldName != Scene.GetName(entity)) { undo.Add(new RenameOperation(entity, oldName, Scene.GetName(entity))); redo.Clear(); }
+    }
 
     public void PaintStroke(IEnumerable<(int X, int Y, TileType Type)> cells, CancellationToken cancellationToken = default)
     {
@@ -114,27 +132,27 @@ public sealed class SceneHistory
         IHistoryOperation Repeat(Scene scene);
     }
 
-    private sealed record CreateOperation(EntityId Entity, Vector2 Position) : IHistoryOperation
+    private sealed record CreateOperation(EntityId Entity, Vector2 Position, string Name) : IHistoryOperation
     {
         public void Undo(Scene scene) => scene.DestroyEntity(Entity);
-        public void Redo(Scene scene) => scene.RestoreEntity(Entity, Position);
+        public void Redo(Scene scene) { scene.RestoreEntity(Entity, Position); scene.SetName(Entity, Name); }
         public IHistoryOperation Repeat(Scene scene)
         {
             var id = scene.CreateEntity(Position);
-            return new CreateOperation(id, Position);
+            return new CreateOperation(id, Position, scene.GetName(id));
         }
     }
 
-    private sealed record DeleteOperation(EntityId Entity, Vector2 Position) : IHistoryOperation
+    private sealed record DeleteOperation(EntityId Entity, Vector2 Position, string Name) : IHistoryOperation
     {
-        public void Undo(Scene scene) => scene.RestoreEntity(Entity, Position);
+        public void Undo(Scene scene) { scene.RestoreEntity(Entity, Position); scene.SetName(Entity, Name); }
         public void Redo(Scene scene) => scene.DestroyEntity(Entity);
         public IHistoryOperation Repeat(Scene scene)
         {
             if (!scene.TryGetPosition(Entity, out var current))
                 throw new InvalidOperationException($"Entity {Entity} does not exist.");
             scene.DestroyEntity(Entity);
-            return new DeleteOperation(Entity, current.Value);
+            return new DeleteOperation(Entity, current.Value, scene.GetName(Entity));
         }
     }
 
@@ -156,6 +174,18 @@ public sealed class SceneHistory
                 copy.Add(new(x, y, before, after));
             }
             return new TileStrokeOperation(copy);
+        }
+    }
+
+    private sealed record RenameOperation(EntityId Entity, string From, string To) : IHistoryOperation
+    {
+        public void Undo(Scene scene) => scene.SetName(Entity, From);
+        public void Redo(Scene scene) => scene.SetName(Entity, To);
+        public IHistoryOperation Repeat(Scene scene)
+        {
+            var from = scene.GetName(Entity);
+            scene.SetName(Entity, To);
+            return new RenameOperation(Entity, from, To);
         }
     }
 

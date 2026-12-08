@@ -9,6 +9,8 @@ using NumVector4 = System.Numerics.Vector4;
 
 namespace DespaiR.Editor;
 
+internal enum EditorTool { Selection, Tiles }
+
 internal sealed class EditorGame : Game
 {
     private readonly GraphicsDeviceManager graphics;
@@ -36,6 +38,7 @@ internal sealed class EditorGame : Game
     private KeyboardState previousKeyboard;
     private (int X, int Y)? hovered;
     private TileType selectedTile = TileType.Grass;
+    private EditorTool tool = EditorTool.Selection;
     private readonly List<(int X, int Y, TileType Type)> stroke = [];
     private bool painting;
     private SpriteBatch spriteBatch = null!;
@@ -60,7 +63,7 @@ internal sealed class EditorGame : Game
         IsFixedTimeStep = false;
         IsMouseVisible = true;
         Window.AllowUserResizing = true;
-        Window.Title = "DespaiR Editor — M2";
+        Window.Title = "DespaiR Editor — M3/M4";
         Exiting += OnGameExiting;
     }
 
@@ -130,7 +133,7 @@ internal sealed class EditorGame : Game
             hovered = overUi ? null : grid.ScreenToGrid(mousePosition, camera);
             if (hovered is { } cell && !scene.TileMap.Contains(cell.X, cell.Y)) hovered = null;
 
-            if (!overUi && mouse.LeftButton == ButtonState.Pressed && hovered is { } paintCell && HitEntity(mousePosition) is null)
+            if (tool == EditorTool.Tiles && !overUi && mouse.LeftButton == ButtonState.Pressed && hovered is { } paintCell && HitEntity(mousePosition) is null)
             {
                 if (previousMouse.LeftButton == ButtonState.Released) stroke.Clear();
                 stroke.Add((paintCell.X, paintCell.Y, selectedTile));
@@ -140,13 +143,13 @@ internal sealed class EditorGame : Game
             {
                 history.PaintStroke(stroke); stroke.Clear(); painting = false; dirty = true;
             }
-            if (!overUi && mouse.LeftButton == ButtonState.Pressed && previousMouse.LeftButton == ButtonState.Released && Keyboard.GetState().IsKeyDown(Keys.LeftShift))
+            if (tool == EditorTool.Selection && !overUi && mouse.LeftButton == ButtonState.Pressed && previousMouse.LeftButton == ButtonState.Released)
             {
                 var hit = HitEntity(mousePosition);
                 if (hit is { } entity) { selected = entity; draggingEntity = entity; }
-                else if (hovered is { } entityCell) { selected = history.CreateEntity(new NumVector2(entityCell.X, entityCell.Y)); dirty = true; console = $"Создана сущность {selected.Value}."; }
+                else selected = null;
             }
-            if (draggingEntity is { } dragged && mouse.LeftButton == ButtonState.Released && previousMouse.LeftButton == ButtonState.Pressed)
+            if (tool == EditorTool.Selection && draggingEntity is { } dragged && mouse.LeftButton == ButtonState.Released && previousMouse.LeftButton == ButtonState.Pressed)
             {
                 if (hovered is { } moveCell && scene.Exists(dragged))
                 {
@@ -217,9 +220,16 @@ internal sealed class EditorGame : Game
         ImGui.SetNextWindowSize(new NumVector2(270, 420), ImGuiCond.FirstUseEver);
         ImGui.Begin("Hierarchy");
         ImGui.Text("Scene"); ImGui.Separator();
-        ImGui.Text("Palette");
-        foreach (var tile in Enum.GetValues<TileType>()) { if (ImGui.RadioButton(tile.ToString(), selectedTile == tile)) selectedTile = tile; }
-        ImGui.TextDisabled("ЛКМ: paint/drag, Empty: erase; Shift+ЛКМ: entity");
+        ImGui.Text("Tool");
+        if (ImGui.RadioButton("Selection", tool == EditorTool.Selection)) tool = EditorTool.Selection;
+        ImGui.SameLine();
+        if (ImGui.RadioButton("Tiles", tool == EditorTool.Tiles)) tool = EditorTool.Tiles;
+        if (tool == EditorTool.Tiles)
+        {
+            ImGui.Text("Palette");
+            foreach (var tile in Enum.GetValues<TileType>()) { if (ImGui.RadioButton(tile.ToString(), selectedTile == tile)) selectedTile = tile; }
+        }
+        ImGui.TextDisabled(tool == EditorTool.Tiles ? "ЛКМ: paint; Empty: erase" : "ЛКМ: select/drag; пустота снимает выбор");
         ImGui.Separator();
         foreach (var id in scene.EntityIds.OrderBy(x => x))
         {
@@ -245,7 +255,16 @@ internal sealed class EditorGame : Game
             ImGui.TextDisabled("Выберите сущность");
         else
         {
-            ImGui.Text($"Entity {id}"); ImGui.Separator();
+            ImGui.Text($"{scene.GetName(id)} ({id})"); ImGui.Separator();
+            var name = scene.GetName(id);
+            if (!isPlaying && ImGui.InputText("Name", ref name, 128) && !string.IsNullOrWhiteSpace(name))
+            {
+                history.RenameEntity(id, name); dirty = true;
+            }
+            if (!isPlaying && ImGui.Button("Duplicate") )
+            {
+                selected = history.DuplicateEntity(id); dirty = true; console = $"Скопирована сущность {id}.";
+            }
             var value = new NumVector2(position.Value.X, position.Value.Y);
             if (!isPlaying && ImGui.DragFloat2("Position", ref value, 0.05f) && float.IsFinite(value.X) && float.IsFinite(value.Y))
             {

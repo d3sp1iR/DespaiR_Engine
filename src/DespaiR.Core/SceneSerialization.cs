@@ -83,6 +83,7 @@ public static class SceneSerializer
                 .Select(pair => new EntityResource
                 {
                     Id = pair.Key.Value.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    Name = scene.GetName(pair.Key),
                     Position = new PositionResource { X = pair.Value.Value.X, Y = pair.Value.Value.Y }
                 })
                 .ToList(),
@@ -178,6 +179,8 @@ public static class SceneSerializer
                 var x = RequiredFloat(position, "x", path);
                 var y = RequiredFloat(position, "y", path);
                 scene.AddLoadedEntity(id, new Vector2(x, y));
+                if (item.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(name.GetString()))
+                    scene.SetName(id, name.GetString()!);
             }
             return scene;
         }
@@ -252,6 +255,7 @@ public static class SceneSerializer
     private sealed class EntityResource
     {
         public string Id { get; set; } = "";
+        public string Name { get; set; } = "";
         public PositionResource Position { get; set; } = new();
     }
 

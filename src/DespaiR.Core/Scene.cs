@@ -37,6 +37,7 @@ public readonly record struct MoveEntityCommand(EntityId Entity, Vector2 Delta) 
 public sealed class Scene
 {
     private readonly Dictionary<EntityId, Position> positions = new();
+    private readonly Dictionary<EntityId, string> names = new();
     private readonly Queue<ISceneCommand> commands = new();
     private readonly Dictionary<EntityId, Movement> movements = new();
     private ulong nextEntityId = 1;
@@ -53,6 +54,7 @@ public sealed class Scene
     {
         var copy = new Scene { TileMap = TileMap.Clone(), nextEntityId = nextEntityId };
         foreach (var (entity, position) in positions) copy.positions.Add(entity, position);
+        foreach (var (entity, name) in names) copy.names.Add(entity, name);
         foreach (var (entity, movement) in movements) copy.movements.Add(entity, movement);
         foreach (var command in commands) copy.commands.Enqueue(command);
         return copy;
@@ -64,7 +66,27 @@ public sealed class Scene
         var id = new EntityId(nextEntityId);
         nextEntityId = unchecked(nextEntityId + 1);
         positions.Add(id, new Position(position));
+        names.Add(id, $"Entity {id}");
         return id;
+    }
+
+    public string GetName(EntityId entity) => names.TryGetValue(entity, out var name)
+        ? name : throw new KeyNotFoundException($"Entity {entity} does not exist.");
+
+    public void SetName(EntityId entity, string name)
+    {
+        EnsureEntity(entity);
+        if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("Name must not be empty.", nameof(name));
+        names[entity] = name.Trim();
+    }
+
+    /// <summary>Creates an independent entity copy with a newly allocated ID.</summary>
+    public EntityId DuplicateEntity(EntityId entity)
+    {
+        EnsureEntity(entity);
+        var copy = CreateEntity(GetPositionValue(entity));
+        names[copy] = GetName(entity) + " Copy";
+        return copy;
     }
 
     internal void AddLoadedEntity(EntityId entity, Vector2 position)
@@ -72,6 +94,7 @@ public sealed class Scene
         if (!entity.IsValid || positions.ContainsKey(entity))
             throw new InvalidOperationException($"Entity {entity} cannot be loaded.");
         positions.Add(entity, new Position(position));
+        names.Add(entity, $"Entity {entity}");
         if (entity.Value >= nextEntityId)
         {
             nextEntityId = unchecked(entity.Value + 1);
@@ -84,9 +107,14 @@ public sealed class Scene
         if (!entity.IsValid || positions.ContainsKey(entity))
             throw new InvalidOperationException($"Entity {entity} cannot be restored.");
         positions.Add(entity, new Position(position));
+        names.Add(entity, $"Entity {entity}");
     }
 
-    public bool DestroyEntity(EntityId entity) => positions.Remove(entity);
+    public bool DestroyEntity(EntityId entity)
+    {
+        names.Remove(entity);
+        return positions.Remove(entity);
+    }
 
     public bool Exists(EntityId entity) => positions.ContainsKey(entity);
 
