@@ -80,13 +80,30 @@ public sealed class Scene
         names[entity] = name.Trim();
     }
 
-    /// <summary>Creates an independent entity copy with a newly allocated ID.</summary>
+    /// <summary>Creates an independent entity copy with a newly allocated ID and a unique display name.</summary>
     public EntityId DuplicateEntity(EntityId entity)
     {
         EnsureEntity(entity);
+        var sourceName = GetName(entity);
         var copy = CreateEntity(GetPositionValue(entity));
-        names[copy] = GetName(entity) + " Copy";
+        names[copy] = GetUniqueName(sourceName + " Copy", copy);
         return copy;
+    }
+
+    /// <summary>Returns a name that is not used by another entity in this scene.</summary>
+    public string GetUniqueName(string preferredName, EntityId? ignoredEntity = null)
+    {
+        if (string.IsNullOrWhiteSpace(preferredName)) throw new ArgumentException("Name must not be empty.", nameof(preferredName));
+        var baseName = preferredName.Trim();
+        if (!names.Any(pair => pair.Value.Equals(baseName, StringComparison.OrdinalIgnoreCase) && pair.Key != ignoredEntity))
+            return baseName;
+
+        for (var suffix = 2; ; suffix++)
+        {
+            var candidate = $"{baseName} {suffix}";
+            if (!names.Any(pair => pair.Value.Equals(candidate, StringComparison.OrdinalIgnoreCase) && pair.Key != ignoredEntity))
+                return candidate;
+        }
     }
 
     internal void AddLoadedEntity(EntityId entity, Vector2 position)

@@ -151,8 +151,9 @@ public sealed class SceneHistory
         {
             if (!scene.TryGetPosition(Entity, out var current))
                 throw new InvalidOperationException($"Entity {Entity} does not exist.");
+            var name = scene.GetName(Entity);
             scene.DestroyEntity(Entity);
-            return new DeleteOperation(Entity, current.Value, scene.GetName(Entity));
+            return new DeleteOperation(Entity, current.Value, name);
         }
     }
 

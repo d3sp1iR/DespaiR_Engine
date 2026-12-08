@@ -1,5 +1,12 @@
 # Журнал разработки DespaiR Engine
 
+## 2026-12-08 — E02.1 object workflow
+
+- По редакции ТЗ 0.6 доведён полный путь объекта: создать, назвать, выбрать, изменить X/Y, переместить с историей, дублировать, сохранить и открыть.
+- Введён явный режим `Selection` по умолчанию и отдельный `Tiles`; обычный выбор больше не рисует карту.
+- Дубликаты получают новые ID и уникальные имена (`Copy`, `Copy 2`, …); имена сохраняются в сцене и восстанавливаются при загрузке.
+- Проверка: `dotnet build DespaiR.sln` — 0 ошибок; `dotnet test` — 50 Core и 12 Distribution тестов.
+
 ## 2026-12-06 — M3 и M4 UI/Graph foundation
 
 - Реализована graphics-independent GameUI: Canvas, Panel, Text, Button, anchors, layout, visibility/enabled, topmost hit testing, pointer states и зарегистрированные actions.

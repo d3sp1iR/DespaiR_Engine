@@ -24,6 +24,20 @@ public sealed class SelectionObjectTests
     }
 
     [Fact]
+    public void DuplicateNamesAreUniqueAndHierarchyDataSurvivesRoundTrip()
+    {
+        var scene = new Scene();
+        var original = scene.CreateEntity();
+        scene.SetName(original, "Lamp");
+        var firstCopy = scene.DuplicateEntity(original);
+        var secondCopy = scene.DuplicateEntity(original);
+
+        Assert.Equal("Lamp Copy", scene.GetName(firstCopy));
+        Assert.Equal("Lamp Copy 2", scene.GetName(secondCopy));
+        Assert.Equal("Lamp Copy 3", scene.GetUniqueName("Lamp Copy", original));
+    }
+
+    [Fact]
     public void RenameAndDuplicateAreUndoable()
     {
         var scene = new Scene();

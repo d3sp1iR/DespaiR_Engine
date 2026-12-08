@@ -147,6 +147,12 @@ internal sealed class EditorGame : Game
             {
                 var hit = HitEntity(mousePosition);
                 if (hit is { } entity) { selected = entity; draggingEntity = entity; }
+                else if (hovered is { } createCell && scene.TileMap.Contains(createCell.X, createCell.Y))
+                {
+                    selected = history.CreateEntity(new NumVector2(createCell.X, createCell.Y));
+                    dirty = true;
+                    console = $"Создана сущность {selected}.";
+                }
                 else selected = null;
             }
             if (tool == EditorTool.Selection && draggingEntity is { } dragged && mouse.LeftButton == ButtonState.Released && previousMouse.LeftButton == ButtonState.Pressed)
@@ -234,7 +240,7 @@ internal sealed class EditorGame : Game
         foreach (var id in scene.EntityIds.OrderBy(x => x))
         {
             bool isSelected = selected == id;
-            if (ImGui.Selectable($"Entity {id}", isSelected)) selected = id;
+            if (ImGui.Selectable($"{scene.GetName(id)}##entity-{id}", isSelected)) selected = id;
         }
         ImGui.Separator();
         if (ImGui.Button("+ Entity") && !isPlaying)
@@ -265,10 +271,14 @@ internal sealed class EditorGame : Game
             {
                 selected = history.DuplicateEntity(id); dirty = true; console = $"Скопирована сущность {id}.";
             }
-            var value = new NumVector2(position.Value.X, position.Value.Y);
-            if (!isPlaying && ImGui.DragFloat2("Position", ref value, 0.05f) && float.IsFinite(value.X) && float.IsFinite(value.Y))
+            var x = position.Value.X;
+            var y = position.Value.Y;
+            bool changed = false;
+            if (!isPlaying) changed |= ImGui.InputFloat("X", ref x, 0.1f, 1f, "%.3f");
+            if (!isPlaying) changed |= ImGui.InputFloat("Y", ref y, 0.1f, 1f, "%.3f");
+            if (changed && float.IsFinite(x) && float.IsFinite(y))
             {
-                history.MoveEntity(id, value); dirty = true;
+                history.MoveEntity(id, new NumVector2(x, y)); dirty = true;
             }
             ImGui.TextWrapped(isPlaying ? "Редактирование отключено во время Play." : "ЛКМ по сущности — выбрать и перетащить. ЛКМ по пустой клетке — создать.");
             if (ImGui.Button("Delete entity") && !isPlaying) DeleteSelected();
