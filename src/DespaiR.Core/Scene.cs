@@ -48,6 +48,18 @@ public sealed record SpriteAppearance(string? Image = null, float Rotation = 0, 
 public sealed class Scene
 {
     private readonly Dictionary<EntityId, SpriteAppearance> appearances = [];
+    private readonly Dictionary<EntityId, string> graphs = [];
+    public string? GraphPath(EntityId id) => graphs.GetValueOrDefault(id);
+    public void SetGraph(EntityId id, string? path)
+    {
+        EnsureEntity(id);
+        if (path is null) { graphs.Remove(id); return; }
+        if (path.Contains(':') || path.Contains('\\') || path.Split('/').Any(part => part is "" or "." or "..") ||
+            !path.EndsWith(".drgraph", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Укажите файл .drgraph внутри проекта.");
+        graphs[id] = path;
+    }
+
     public bool Orthogonal { get; set; }
     public SpriteAppearance Appearance(EntityId entity)
     {
@@ -79,6 +91,7 @@ public sealed class Scene
     public Scene Clone()
     {
         var copy = new Scene { Orthogonal = Orthogonal, TileMap = TileMap.Clone(), nextEntityId = nextEntityId };
+        foreach (var item in graphs) copy.graphs.Add(item.Key, item.Value);
         foreach (var item in appearances) copy.appearances.Add(item.Key, item.Value);
         foreach (var (entity, position) in positions) copy.positions.Add(entity, position);
         foreach (var (entity, name) in names) copy.names.Add(entity, name);
@@ -113,6 +126,7 @@ public sealed class Scene
         EnsureEntity(entity);
         var sourceName = GetName(entity);
         var copy = CreateEntity(GetPositionValue(entity));
+        SetGraph(copy, GraphPath(entity));
         appearances[copy] = Appearance(entity);
         names[copy] = GetUniqueName(sourceName + " Copy", copy);
         return copy;
@@ -157,6 +171,7 @@ public sealed class Scene
 
     public bool DestroyEntity(EntityId entity)
     {
+        graphs.Remove(entity);
         appearances.Remove(entity);
         names.Remove(entity);
         return positions.Remove(entity);

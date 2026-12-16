@@ -115,12 +115,12 @@ internal sealed partial class EditorGame
         Select(id);
     }
 
-    private readonly List<(V Position, string Name, SpriteAppearance Appearance)> clipboard = [];
+    private readonly List<(V Position, string Name, SpriteAppearance Appearance, string? Graph)> clipboard = [];
     private void CopySelection()
     {
         clipboard.Clear();
         foreach (var id in selection)
-            clipboard.Add((scene.GetPositionValue(id), scene.GetName(id), scene.Appearance(id)));
+            clipboard.Add((scene.GetPositionValue(id), scene.GetName(id), scene.Appearance(id), scene.GraphPath(id)));
     }
 
     private void Paste()
@@ -133,6 +133,7 @@ internal sealed partial class EditorGame
             var id = history.CreateEntity(item.Position + V.One);
             history.RenameEntity(id, scene.GetUniqueName(item.Name, id));
             history.SetAppearance(id, item.Appearance);
+            if (item.Graph != null) history.SetGraph(id, item.Graph);
             Select(id, true);
         }
         history.GroupSince(start);
@@ -198,6 +199,22 @@ internal sealed partial class EditorGame
         if (Press(Keys.Escape)) { CancelGesture(); assetDrag = null; }
         if (!io.WantTextInput && !ImGui.IsAnyItemActive())
         {
+            if (graphPanel)
+            {
+                if (Press(Keys.Escape)) { ResetWiring(); graphNote = ""; }
+                if (Press(Keys.F)) fitGraph = true;
+                if (!isPlaying)
+                {
+                    if (Press(Keys.Delete)) DeleteNode();
+                    if (io.KeyCtrl && Press(Keys.D)) DuplicateNode();
+                    if (io.KeyCtrl && Press(Keys.Z)) Undo();
+                    if (io.KeyCtrl && Press(Keys.Y)) Redo();
+                    if (io.KeyCtrl && Press(Keys.S)) Save();
+                    if (io.KeyCtrl && Press(Keys.O)) PathDialog(FileAction.Graph);
+                    if (io.KeyCtrl && Press(Keys.N)) NewGraph();
+                }
+                return;
+            }
             if (Press(Keys.Escape)) SetTool(EditorTool.Selection);
             if (io.KeyShift && Press(Keys.Space)) maximized = !maximized;
             if (io.KeyCtrl && Press(Keys.K)) focusCommands = true;

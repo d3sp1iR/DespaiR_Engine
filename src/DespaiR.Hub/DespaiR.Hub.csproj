@@ -11,8 +11,11 @@
     <RootNamespace>DespaiR.Hub</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../../samples/Graph/Branch.drgraph" LogicalName="DespaiR.Branch" />
     <Resource Include="assets/icon.ico" />
     <Resource Include="../../design_resources/eclipse.jpg" Link="assets/eclipse.jpg" />
     <Resource Include="../../design_resources/dragon.png" Link="assets/dragon.png" />
+    <EmbeddedResource Include="../../design_resources/dragon.png" LogicalName="DespaiR.DemoSprite" />
+    <Resource Include="../../design_resources/citadel.png" Link="assets/citadel.png" />
   </ItemGroup>
 </Project>

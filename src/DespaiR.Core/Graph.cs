@@ -59,36 +59,95 @@ public sealed class GraphNodeRegistry
     public IEnumerable<GraphNodeDefinition> Definitions => definitions.Values.OrderBy(x => x.Type);
     public void Register(GraphNodeDefinition definition) => definitions[definition.Type] = definition;
     public void RegisterAction(string key, Func<IReadOnlyDictionary<string, object?>, object?> action) => actions[key] = action;
-    internal bool TryGet(string type, out GraphNodeDefinition definition) => definitions.TryGetValue(type, out definition!);
+    public bool TryGet(string type, out GraphNodeDefinition definition) => definitions.TryGetValue(type, out definition!);
     internal bool TryAction(string key, out Func<IReadOnlyDictionary<string, object?>, object?> action) => actions.TryGetValue(key, out action!);
+
+    public static bool Compatible(GraphValueType output, GraphValueType input) =>
+        output == input || (output != GraphValueType.Exec && input != GraphValueType.Exec &&
+            (output == GraphValueType.Any || input == GraphValueType.Any));
+
+    public GraphPort? Port(GraphNode n, string key, GraphPortDirection direction) =>
+        TryGet(n.Type, out var def) ? def.Ports.FirstOrDefault(p => p.Id == key && p.Direction == direction) : null;
+
+    public static GraphPort EffectivePort(GraphDocument graph, GraphNode node, GraphPort port)
+    {
+        if (port.Id != "value" || !node.Type.StartsWith("variable.") || node.Values.GetValueOrDefault("key") is not { } key ||
+           graph.Variables.GetValueOrDefault(key.ToString()) is not { } value) return port;
+        return port with
+        {
+            Type = value.GetValueKind() switch
+            {
+                JsonValueKind.True or JsonValueKind.False => GraphValueType.Bool,
+                JsonValueKind.Number => GraphValueType.Float,
+                JsonValueKind.String => GraphValueType.String,
+                _ => GraphValueType.Any
+            }
+        };
+    }
+
+    // A replacement is committed only after the candidate passes the same structural checks as Play.
+    public GraphDiagnostic? TryConnect(GraphDocument graph, GraphConnection edge)
+    {
+        var candidate = new GraphDocument { Nodes = graph.Nodes, Variables = graph.Variables, Connections = [.. graph.Connections] };
+        var source = graph.Nodes.FirstOrDefault(n => n.Id == edge.FromNode);
+        bool exec = source != null && Port(source, edge.FromPort, GraphPortDirection.Output)?.Type == GraphValueType.Exec;
+        candidate.Connections.RemoveAll(c => exec ? c.FromNode == edge.FromNode && c.FromPort == edge.FromPort :
+            c.ToNode == edge.ToNode && c.ToPort == edge.ToPort);
+        candidate.Connections.Add(edge);
+        var issue = Validate(candidate).Diagnostics.FirstOrDefault(d => d.Code is "bad-connection" or "bad-port" or "incompatible-port" or "cycle" or "duplicate-node");
+        if (issue == null) graph.Connections = candidate.Connections;
+        return issue;
+    }
 
     public GraphValidationResult Validate(GraphDocument graph)
     {
         var errors = new List<GraphDiagnostic>();
-        var nodes = new Dictionary<string, GraphNode>(StringComparer.Ordinal);
-        foreach (var node in graph.Nodes)
-        {
-            if (!nodes.TryAdd(node.Id, node)) errors.Add(new("duplicate-node", $"Duplicate node id '{node.Id}'.", node.Id));
-        }
+        foreach (var (name, value) in graph.Variables)
+            if (value == null || value.GetValueKind() is not (JsonValueKind.String or JsonValueKind.True or JsonValueKind.False or JsonValueKind.Number))
+                errors.Add(new("bad-value", $"Переменная {name}: выберите текст, число или флажок."));
+        var nodes = new Dictionary<string, GraphNode>();
         foreach (var n in graph.Nodes)
-        {
-            if (!TryGet(n.Type, out var def)) { errors.Add(new("unknown-node", $"Unknown node type '{n.Type}'.", n.Id)); continue; }
-            foreach (var p in def.Ports.Where(p => p.Direction == GraphPortDirection.Input && p.Required && p.Type != GraphValueType.Exec))
-                if (!graph.Connections.Any(c => c.ToNode == n.Id && c.ToPort == p.Id) && !n.Values.ContainsKey(p.Id)) errors.Add(new("missing-port", $"Required input '{p.Name}' is not connected or configured.", n.Id, p.Id));
-        }
+            if (!nodes.TryAdd(n.Id, n)) errors.Add(new("duplicate-node", "Повторяется ID узла.", n.Id));
+        var data = new HashSet<(string, string)>();
+        var exec = new HashSet<(string, string)>();
+        var degree = nodes.Keys.ToDictionary(k => k, _ => 0);
+        var outgoing = graph.Connections.ToLookup(e => e.FromNode);
         foreach (var c in graph.Connections)
         {
-            if (!nodes.TryGetValue(c.FromNode, out var from) || !nodes.TryGetValue(c.ToNode, out var to)) { errors.Add(new("bad-connection", "Connection references a missing node.")); continue; }
-            if (!TryGet(from.Type, out var fd) || !TryGet(to.Type, out var td)) continue;
-            var fp = fd.Ports.FirstOrDefault(p => p.Id == c.FromPort); var tp = td.Ports.FirstOrDefault(p => p.Id == c.ToPort);
-            if (fp is null || tp is null) { errors.Add(new("bad-port", "Connection references a missing port.", c.ToNode, c.ToPort)); continue; }
-            if (fp.Direction != GraphPortDirection.Output || tp.Direction != GraphPortDirection.Input) errors.Add(new("bad-direction", "Connections must go from output to input.", c.ToNode, c.ToPort));
-            else if (fp.Type != tp.Type && fp.Type != GraphValueType.Any && tp.Type != GraphValueType.Any) errors.Add(new("incompatible-port", $"Cannot connect {fp.Type} to {tp.Type}.", c.ToNode, c.ToPort));
+            if (!nodes.TryGetValue(c.FromNode, out var from) || !nodes.TryGetValue(c.ToNode, out var to))
+            { errors.Add(new("bad-connection", "Узел удалён. Уберите связь.", c.ToNode, c.ToPort)); continue; }
+            degree[c.ToNode]++;
+            var output = Port(from, c.FromPort, GraphPortDirection.Output);
+            var input = Port(to, c.ToPort, GraphPortDirection.Input);
+            if (output == null || input == null) { errors.Add(new("bad-port", "Соедините выход с входом.", to.Id, c.ToPort)); continue; }
+            output = EffectivePort(graph, from, output);
+            input = EffectivePort(graph, to, input);
+            if (!Compatible(output.Type, input.Type))
+                errors.Add(new("incompatible-port", $"Нельзя передать {output.Type} в {input.Type}.", to.Id, c.ToPort));
+            if (output.Type == GraphValueType.Exec ? !exec.Add((from.Id, c.FromPort)) : !data.Add((to.Id, c.ToPort)))
+                errors.Add(new("duplicate-link", "У этого порта уже есть связь.", to.Id, c.ToPort));
         }
-        var edges = graph.Connections.Where(c => nodes.ContainsKey(c.FromNode) && nodes.ContainsKey(c.ToNode)).GroupBy(c => c.FromNode).ToDictionary(g => g.Key, g => g.Select(c => c.ToNode).Distinct().ToArray());
-        var visiting = new HashSet<string>(); var visited = new HashSet<string>();
-        bool Dfs(string id) { if (!visiting.Add(id)) return true; if (edges.TryGetValue(id, out var next) && next.Any(Dfs)) return true; visiting.Remove(id); visited.Add(id); return false; }
-        foreach (var id in nodes.Keys) if (!visited.Contains(id) && Dfs(id)) { errors.Add(new("cycle", "Graph contains a cycle; direct cycles are not supported.")); break; }
+        var roots = new Queue<string>(degree.Keys.Where(k => degree[k] == 0));
+        while (roots.TryDequeue(out var id))
+            foreach (var e in outgoing[id])
+                if (degree.ContainsKey(e.ToNode) && --degree[e.ToNode] == 0) roots.Enqueue(e.ToNode);
+        if (degree.Any(p => p.Value > 0)) errors.Add(new("cycle", "Связь замыкает цикл. Выберите другой вход.", degree.First(p => p.Value > 0).Key));
+        foreach (var n in graph.Nodes)
+        {
+            if (!TryGet(n.Type, out var def)) { errors.Add(new("unknown-node", $"Неизвестный узел {n.Type}.", n.Id)); continue; }
+            foreach (var p in def.Ports.Where(p => p.Direction == GraphPortDirection.Input && p.Type != GraphValueType.Exec))
+            {
+                if (data.Contains((n.Id, p.Id))) continue;
+                if (!n.Values.TryGetValue(p.Id, out var value) || value == null)
+                { if (p.Required) errors.Add(new("missing-port", $"Укажите значение или подключите вход «{p.Name}».", n.Id, p.Id)); continue; }
+                try { GraphInterpreter.Decode(value, EffectivePort(graph, n, p).Type); }
+                catch (Exception) { errors.Add(new("bad-value", $"Ожидается {p.Type}.", n.Id, p.Id)); }
+            }
+            if (n.Type == "invoke.action" && !data.Contains((n.Id, "action")) && n.Values.TryGetValue("action", out var action)
+                && !actions.ContainsKey(action?.ToString() ?? "")) errors.Add(new("missing-action", "Метод не зарегистрирован.", n.Id, "action"));
+            if (n.Type.StartsWith("variable.") && !graph.Variables.ContainsKey(n.Values.GetValueOrDefault("key")?.ToString() ?? ""))
+                errors.Add(new("missing-variable", "Выберите переменную.", n.Id, "key"));
+        }
         return new(errors);
     }
 
@@ -106,6 +165,44 @@ public sealed class GraphNodeRegistry
         foreach (var op in new[] { "equal", "greater", "less" }) r.Register(new() { Type = "compare." + op, Ports = [I("a", GraphValueType.Float), I("b", GraphValueType.Float), O("result", GraphValueType.Bool)], Evaluate = (_, _, v) => new Dictionary<string, object?> { ["result"] = op switch { "equal" => Num(v["a"]) == Num(v["b"]), "greater" => Num(v["a"]) > Num(v["b"]), _ => Num(v["a"]) < Num(v["b"]) } } });
         r.Register(new() { Type = "branch", Ports = [I("exec", GraphValueType.Exec), I("condition", GraphValueType.Bool), O("true", GraphValueType.Exec), O("false", GraphValueType.Exec)] });
         r.Register(new() { Type = "invoke.action", Ports = [I("exec", GraphValueType.Exec), I("action", GraphValueType.String), O("completed", GraphValueType.Exec), O("result", GraphValueType.Any)] });
+        foreach (var name in new[] { "and", "or", "not" })
+            r.Register(new()
+            {
+                Type = "logic." + name,
+                Ports = name == "not" ? [I("a", GraphValueType.Bool), O("result", GraphValueType.Bool)] :
+                [I("a", GraphValueType.Bool), I("b", GraphValueType.Bool), O("result", GraphValueType.Bool)],
+                Evaluate = (_, _, v) => new Dictionary<string, object?>
+                {
+                    ["result"] = name switch
+                    {
+                        "and" => (bool)v["a"]! && (bool)v["b"]!,
+                        "or" => (bool)v["a"]! || (bool)v["b"]!,
+                        _ => !(bool)v["a"]!
+                    }
+                }
+            });
+        r.Register(new()
+        {
+            Type = "variable.get",
+            Ports = [O("value", GraphValueType.Any)],
+            Evaluate = (ctx, n, _) => new Dictionary<string, object?> { ["value"] = ctx.Variables[n.Values["key"]!.ToString()] }
+        });
+        r.Register(new() { Type = "variable.set", Ports = [I("exec", GraphValueType.Exec), I("value", GraphValueType.Any), O("completed", GraphValueType.Exec)] });
+        r.Register(new()
+        {
+            Type = "self",
+            Ports = [O("value", GraphValueType.EntityRef)],
+            Evaluate = (ctx, _, _) => new Dictionary<string, object?> { ["value"] = ctx.Owner }
+        });
+        foreach (var type in new[] { "move", "position" })
+            r.Register(new()
+            {
+                Type = "scene." + type,
+                Ports = [I("exec",GraphValueType.Exec),I("target",GraphValueType.EntityRef,false),
+                I("x",GraphValueType.Float),I("y",GraphValueType.Float),O("completed",GraphValueType.Exec)]
+            });
+        r.Register(new() { Type = "scene.visible", Ports = [I("exec", GraphValueType.Exec), I("visible", GraphValueType.Bool), O("completed", GraphValueType.Exec)] });
+        r.Register(new() { Type = "message", Ports = [I("exec", GraphValueType.Exec), I("text", GraphValueType.Any), O("completed", GraphValueType.Exec)] });
         return r;
     }
     private static double Num(object? v) => Convert.ToDouble(v, CultureInfo.InvariantCulture);

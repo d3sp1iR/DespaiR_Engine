@@ -70,6 +70,7 @@ internal sealed class RuntimeGame : Game
             runtimeScene.Step();
             hero = runtimeScene.Hero;
         }
+        if (Pressed(keyboard, Keys.E)) runtimeScene.TriggerButton();
         if (Pressed(keyboard, Keys.R))
         {
             runtimeScene.Reset();
@@ -87,6 +88,7 @@ internal sealed class RuntimeGame : Game
         }
 
         runtimeScene.Update(gameTime.ElapsedGameTime);
+        if (runtimeScene.Message != "") Window.Title = runtimeScene.Message;
         previousMouse = mouse;
         previousKeyboard = keyboard;
         base.Update(gameTime);
@@ -97,8 +99,8 @@ internal sealed class RuntimeGame : Game
         GraphicsDevice.Clear(new Color(25, 29, 36));
         spriteBatch.Begin(samplerState: SamplerState.PointClamp);
         for (var y = 0; y < grid.Rows; y++)
-        for (var x = 0; x < grid.Columns; x++)
-            DrawTile(x, y, hovered == (x, y) ? new Color(95, 220, 220) : new Color(104, 119, 137));
+            for (var x = 0; x < grid.Columns; x++)
+                DrawTile(x, y, hovered == (x, y) ? new Color(95, 220, 220) : new Color(104, 119, 137));
 
         if (runtimeScene.Destination is { } target) DrawTile(target.X, target.Y, new Color(255, 195, 72));
         var heroPosition = Scene.GetPositionValue(hero);

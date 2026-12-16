@@ -20,10 +20,15 @@ public sealed class SceneHistory
     public object? Revision => undo.LastOrDefault();
     public IEnumerable<string> Steps => undo.Select(operation => operation switch
     {
-        CreateOperation => "Создание объекта", DeleteOperation => "Удаление объекта",
-        MoveOperation => "Перемещение", RenameOperation => "Переименование",
-        TileStrokeOperation => "Рисование плиток", AppearanceOperation => "Свойства объекта",
-        ProjectionOperation => "Проекция", _ => "Правка группы"
+        CreateOperation => "Создание объекта",
+        DeleteOperation => "Удаление объекта",
+        MoveOperation => "Перемещение",
+        RenameOperation => "Переименование",
+        TileStrokeOperation => "Рисование плиток",
+        AppearanceOperation => "Свойства объекта",
+        GraphOperation => "Привязка графа",
+        ProjectionOperation => "Проекция",
+        _ => "Правка группы"
     });
 
     public void SetAppearance(EntityId id, SpriteAppearance appearance)
@@ -33,6 +38,22 @@ public sealed class SceneHistory
         Scene.SetAppearance(id, appearance);
         undo.Add(new AppearanceOperation(id, before, appearance));
         redo.Clear();
+    }
+
+    public void SetGraph(EntityId id, string? path)
+    {
+        var before = Scene.GraphPath(id);
+        if (before == path) return;
+        Scene.SetGraph(id, path);
+        undo.Add(new GraphOperation(id, before, path));
+        redo.Clear();
+    }
+
+    private sealed record GraphOperation(EntityId Id, string? Before, string? After) : IHistoryOperation
+    {
+        public void Undo(Scene scene) => scene.SetGraph(Id, Before);
+        public void Redo(Scene scene) => scene.SetGraph(Id, After);
+        public IHistoryOperation Repeat(Scene scene) => throw new InvalidOperationException();
     }
 
     public void SetProjection(bool flat)
@@ -59,7 +80,7 @@ public sealed class SceneHistory
     {
         cancellationToken.ThrowIfCancellationRequested();
         var id = Scene.CreateEntity(position);
-        undo.Add(new CreateOperation(id, position, Scene.GetName(id), Scene.Appearance(id)));
+        undo.Add(new CreateOperation(id, position, Scene.GetName(id), Scene.Appearance(id), Scene.GraphPath(id)));
         redo.Clear();
         return id;
     }
@@ -70,8 +91,9 @@ public sealed class SceneHistory
         if (!Scene.TryGetPosition(entity, out var position)) return false;
         var name = Scene.GetName(entity);
         var appearance = Scene.Appearance(entity);
+        var graph = Scene.GraphPath(entity);
         Scene.DestroyEntity(entity);
-        undo.Add(new DeleteOperation(entity, position.Value, name, appearance));
+        undo.Add(new DeleteOperation(entity, position.Value, name, appearance, graph));
         redo.Clear();
         return true;
     }
@@ -94,7 +116,7 @@ public sealed class SceneHistory
     {
         cancellationToken.ThrowIfCancellationRequested();
         var copy = Scene.DuplicateEntity(entity);
-        undo.Add(new CreateOperation(copy, Scene.GetPositionValue(copy), Scene.GetName(copy), Scene.Appearance(copy)));
+        undo.Add(new CreateOperation(copy, Scene.GetPositionValue(copy), Scene.GetName(copy), Scene.Appearance(copy), Scene.GraphPath(copy)));
         redo.Clear();
         return copy;
     }
@@ -190,21 +212,22 @@ public sealed class SceneHistory
         public IHistoryOperation Repeat(Scene scene) => new AppearanceOperation(Id, After, After);
     }
 
-    private sealed record CreateOperation(EntityId Entity, Vector2 Position, string Name, SpriteAppearance Appearance) : IHistoryOperation
+    private sealed record CreateOperation(EntityId Entity, Vector2 Position, string Name, SpriteAppearance Appearance, string? Graph) : IHistoryOperation
     {
         public void Undo(Scene scene) => scene.DestroyEntity(Entity);
-        public void Redo(Scene scene) { scene.RestoreEntity(Entity, Position); scene.SetName(Entity, Name); scene.SetAppearance(Entity, Appearance); }
+        public void Redo(Scene scene) { scene.RestoreEntity(Entity, Position); scene.SetName(Entity, Name); scene.SetAppearance(Entity, Appearance); scene.SetGraph(Entity, Graph); }
         public IHistoryOperation Repeat(Scene scene)
         {
             var id = scene.CreateEntity(Position);
             scene.SetAppearance(id, Appearance);
-            return new CreateOperation(id, Position, scene.GetName(id), Appearance);
+            scene.SetGraph(id, Graph);
+            return new CreateOperation(id, Position, scene.GetName(id), Appearance, Graph);
         }
     }
 
-    private sealed record DeleteOperation(EntityId Entity, Vector2 Position, string Name, SpriteAppearance Appearance) : IHistoryOperation
+    private sealed record DeleteOperation(EntityId Entity, Vector2 Position, string Name, SpriteAppearance Appearance, string? Graph) : IHistoryOperation
     {
-        public void Undo(Scene scene) { scene.RestoreEntity(Entity, Position); scene.SetName(Entity, Name); scene.SetAppearance(Entity, Appearance); }
+        public void Undo(Scene scene) { scene.RestoreEntity(Entity, Position); scene.SetName(Entity, Name); scene.SetAppearance(Entity, Appearance); scene.SetGraph(Entity, Graph); }
         public void Redo(Scene scene) => scene.DestroyEntity(Entity);
         public IHistoryOperation Repeat(Scene scene)
         {
@@ -212,8 +235,9 @@ public sealed class SceneHistory
                 throw new InvalidOperationException($"Entity {Entity} does not exist.");
             var name = scene.GetName(Entity);
             var appearance = scene.Appearance(Entity);
+            var graph = scene.GraphPath(Entity);
             scene.DestroyEntity(Entity);
-            return new DeleteOperation(Entity, current.Value, name, appearance);
+            return new DeleteOperation(Entity, current.Value, name, appearance, graph);
         }
     }
 

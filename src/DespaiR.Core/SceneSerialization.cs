@@ -85,6 +85,7 @@ public static class SceneSerializer
                 {
                     Id = pair.Key.Value.ToString(System.Globalization.CultureInfo.InvariantCulture),
                     Name = scene.GetName(pair.Key),
+                    Graph = scene.GraphPath(pair.Key),
                     Appearance = scene.Appearance(pair.Key),
                     Position = new PositionResource { X = pair.Value.Value.X, Y = pair.Value.Value.Y }
                 })
@@ -181,6 +182,12 @@ public static class SceneSerializer
                 var x = RequiredFloat(position, "x", path);
                 var y = RequiredFloat(position, "y", path);
                 scene.AddLoadedEntity(id, new Vector2(x, y));
+                if (item.TryGetProperty("graph", out var graph) && graph.ValueKind != JsonValueKind.Null)
+                {
+                    if (graph.ValueKind != JsonValueKind.String) throw Invalid(path, "graph must be a relative file path");
+                    try { scene.SetGraph(id, graph.GetString()); }
+                    catch (ArgumentException ex) { throw Invalid(path, ex.Message); }
+                }
                 if (item.TryGetProperty("appearance", out var appearance))
                 {
                     try { scene.SetAppearance(id, appearance.Deserialize<SpriteAppearance>(JsonOptions) ?? throw Invalid(path, "missing appearance")); }
@@ -262,6 +269,7 @@ public static class SceneSerializer
 
     private sealed class EntityResource
     {
+        public string? Graph { get; set; }
         public SpriteAppearance? Appearance { get; set; }
         public string Id { get; set; } = "";
         public string Name { get; set; } = "";

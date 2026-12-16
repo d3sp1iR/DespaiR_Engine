@@ -118,20 +118,7 @@ internal sealed partial class EditorGame
     {
         Tab(T("Инспектор", "Inspector"), true, () => { });
         ImGui.Separator();
-        if (graphPanel)
-        {
-            ImGui.TextUnformatted(selectedGraphNode?.Type ?? "DespaiR Graph");
-            if (selectedGraphNode is { } node && !isPlaying)
-            {
-                Numeric("X", node.X, 1, v => node.X = v);
-                Numeric("Y", node.Y, 1, v => node.Y = v);
-                if (node.Type == "constant.float" && float.TryParse(node.Values.GetValueOrDefault("value")?.ToString(),
-                    System.Globalization.CultureInfo.InvariantCulture, out float v))
-                    Numeric(T("Значение", "Value"), v, .1f, f => node.Values["value"] = f);
-                if (ActionButton(T("Удалить узел", "Delete node"))) { graph.RemoveNode(node.Id); selectedGraphNode = null; }
-            }
-            return;
-        }
+        if (graphPanel) { GraphInspector(); return; }
         ImGui.BeginDisabled(isPlaying);
         if (selected is not { } id)
         {
@@ -192,6 +179,19 @@ internal sealed partial class EditorGame
                 if (a.Image != null && Texture(a.Image) is null) ImGui.TextColored(Rgb(Accent), T("Файл недоступен", "File unavailable"));
                 if (ActionButton(T("Загрузить PNG", "Load PNG"))) PathDialog(FileAction.Import, id);
             }
+            ImGui.SeparatorText("DespaiR Graph");
+            if (scene.GraphPath(id) is { } script)
+            {
+                if (ActionButton(Path.GetFileName(script))) ShowGraph(script);
+                ImGui.SameLine();
+                if (ActionButton("x", false, "Отвязать граф")) history.SetGraph(id, null);
+            }
+            else
+            {
+                if (ActionButton("+ Создать граф")) { NewGraph(); Attach(); }
+                ImGui.SameLine();
+                if (ActionButton("Выбрать")) { ShowGraph(); PathDialog(FileAction.Graph); }
+            }
             ImGui.Separator();
             if (ActionButton(T("Дублировать", "Duplicate"))) Duplicate();
             ImGui.SameLine();
@@ -229,10 +229,12 @@ internal sealed partial class EditorGame
         if (dock == Dock.Console)
         {
             ImGui.TextUnformatted(console);
+            if (graphPanel) Diagnostics();
             if (launchError != null) ImGui.TextUnformatted(launchError);
         }
         if (dock == Dock.History)
         {
+            if (graphPanel && active != null) { ImGui.TextDisabled($"Graph    Undo  {active.Index}      Redo  {active.History.Count - active.Index - 1}"); return; }
             ImGui.TextDisabled($"Undo  {history.UndoCount}      Redo  {history.RedoCount}");
             foreach (var step in history.Steps.Reverse()) ImGui.TextUnformatted(step);
         }
@@ -252,7 +254,7 @@ internal sealed partial class EditorGame
                 { selectedTile = value; SetTool(EditorTool.Tiles); graphPanel = gameView = false; }
             }
         }
-        if (dock == Dock.Resources) DrawAssets();
+        if (dock == Dock.Resources) { if (graphPanel) QuickNodes(); else DrawAssets(); }
         ImGui.EndDisabled();
     }
 }

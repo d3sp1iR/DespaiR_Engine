@@ -107,7 +107,7 @@ internal sealed partial class EditorGame
         if (left > 0)
         {
             PanelAt("##hierarchy", new(0, 90), new(left, viewMax.Y - 90));
-            Hierarchy();
+            if (graphPanel) GraphSidebar(); else Hierarchy();
             ImGui.End();
             Splitter("left", new(left - 1, 90), new(5, viewMax.Y - 90), d => leftWidth = left + d.X);
         }
@@ -171,9 +171,9 @@ internal sealed partial class EditorGame
             ("Файл",T("Сохранить как…","Save as…"),"Ctrl+Shift+S",!isPlaying,() => PathDialog(FileAction.Save)),
             ("Файл",T("Импорт PNG","Import PNG"),"",!isPlaying,() => PathDialog(FileAction.Import)),
             ("Файл",T("Выход","Exit"),"",true,() => Request(ExitEditor)),
-            ("Правка",T("Отменить","Undo"),"Ctrl+Z",!isPlaying && history.CanUndo,Undo),
-            ("Правка",T("Вернуть","Redo"),"Ctrl+Y",!isPlaying && history.CanRedo,Redo),
-            ("Правка",T("Повторить","Repeat"),"",!isPlaying && history.CanRepeat,Repeat),
+            ("Правка",T("Отменить","Undo"),"Ctrl+Z",!isPlaying && CanUndo,Undo),
+            ("Правка",T("Вернуть","Redo"),"Ctrl+Y",!isPlaying && CanRedo,Redo),
+            ("Правка",T("Повторить","Repeat"),"",!graphPanel && !isPlaying && history.CanRepeat,Repeat),
             ("Объект",T("Создать объект","Create object"),"",!isPlaying,() => CreateAt(ViewCenter)),
             ("Объект",T("Копировать","Copy"),"Ctrl+C",selection.Count!=0,CopySelection),
             ("Объект",T("Вставить","Paste"),"Ctrl+V",!isPlaying && clipboard.Count!=0,Paste),
@@ -238,11 +238,11 @@ internal sealed partial class EditorGame
         if (viewportSize.X > 635)
         {
             ImGui.SameLine();
-            ImGui.BeginDisabled(!history.CanUndo);
+            ImGui.BeginDisabled(!CanUndo);
             if (Icon(Glyph.Undo, T("Отменить", "Undo") + "  Ctrl+Z")) Undo();
             ImGui.EndDisabled();
             ImGui.SameLine();
-            ImGui.BeginDisabled(!history.CanRedo);
+            ImGui.BeginDisabled(!CanRedo);
             if (Icon(Glyph.Redo, T("Вернуть", "Redo") + "  Ctrl+Y")) Redo();
             ImGui.EndDisabled();
         }
@@ -318,7 +318,7 @@ internal sealed partial class EditorGame
         ImGui.SameLine();
         Tab(T("Игра", "Game"), gameView, () => { graphPanel = false; gameView = true; });
         ImGui.SameLine();
-        Tab("DespaiR Graph", graphPanel, () => { gameView = false; graphPanel = true; });
+        Tab(graphPanel && active != null ? Path.GetFileName(active.File) + (active.Dirty ? " *" : "") : "DespaiR Graph", graphPanel, () => ShowGraph(selected is { } id ? scene.GraphPath(id) : null));
         if (width > 420)
         {
             ImGui.SameLine(Math.Max(300, width - ImGui.CalcTextSize(SceneName).X - 30));

@@ -27,7 +27,7 @@ internal sealed partial class EditorGame : Game
     private string status = "Новая сцена";
     private string console = "Готово.";
     private object? savedRevision;
-    private bool dirty => history is not null && history.Revision != savedRevision;
+    private bool dirty => history is not null && (history.Revision != savedRevision || GraphDirty);
     private string Root => projectPath is not null ? Path.GetDirectoryName(projectPath)! :
         scenePath is not null ? Path.GetDirectoryName(scenePath)! : Environment.CurrentDirectory;
     private bool saveAsPopup;
@@ -48,11 +48,9 @@ internal sealed partial class EditorGame : Game
     private ImGuiRenderer ui = null!;
     private Camera camera = null!;
     private NumVector2 viewportSize;
-    private GraphDocument graph = new();
     private GraphValidationResult graphValidation = new([]);
     private GraphRunResult? graphRun;
     private readonly GraphNodeRegistry graphRegistry = GraphNodeRegistry.CreateDefault();
-    private string? graphPath;
     private bool graphPanel;
     private GraphNode? selectedGraphNode;
     private int uiClicks;
@@ -77,11 +75,11 @@ internal sealed partial class EditorGame : Game
         camera = new Camera(viewportSize);
         previousMouse = Mouse.GetState();
         history = new SceneHistory(scene);
-        var panel = new Panel("DemoPanel") { Position = new(18, 78), Size = new(250, 132) };
-        var title = new Text("GameUI preview", "DemoTitle") { Position = new(14, 12), Size = new(220, 24) };
-        var button = new Button("Click me", "DemoButton") { Position = new(14, 58), Size = new(140, 42), Action = "demo.click" };
+        var panel = new Panel("DemoPanel") { Position = new(12, 12), Size = new(194, 100) };
+        var title = new Text("DespaiR Graph", "DemoTitle") { Position = new(14, 12), Size = new(160, 24) };
+        var button = new Button("Действие", "DemoButton") { Position = new(14, 43), Size = new(140, 42), Action = "demo.click" };
         panel.Add(title); panel.Add(button); gameUi.Canvas.Add(panel);
-        gameUi.RegisterAction("demo.click", () => { uiClicks++; status = $"UI clicked ({uiClicks})"; console = "GameUI button action invoked."; });
+        gameUi.RegisterAction("demo.click", () => { playingGraphs?.Send("event.ui"); });
         graphRegistry.RegisterAction("demo.click", _ => { uiClicks++; status = $"Graph action ({uiClicks})"; return uiClicks; });
         LoadProjectScene();
         ScanAssets();
@@ -118,34 +116,6 @@ internal sealed partial class EditorGame : Game
         base.Draw(gameTime);
     }
 
-    private void AddGraphNode(string type)
-    {
-        var node = graph.AddNode(type);
-        node.X = 22 + (graph.Nodes.Count - 1) % 3 * 195;
-        node.Y = 25 + (graph.Nodes.Count - 1) / 3 * 100;
-        if (type == "constant.float") node.Values["value"] = System.Text.Json.Nodes.JsonValue.Create(1f);
-        if (type == "invoke.action") node.Values["action"] = System.Text.Json.Nodes.JsonValue.Create("demo.click");
-        selectedGraphNode = node; graphValidation = graph.Validate();
-    }
-
-    private void AutoWireGraph()
-    {
-        var start = graph.Nodes.FirstOrDefault(n => n.Type == "event.start");
-        var action = graph.Nodes.FirstOrDefault(n => n.Type == "invoke.action");
-        if (start is not null && action is not null && !graph.Connections.Contains(new(start.Id, "exec", action.Id, "exec"))) graph.Connect(start.Id, "exec", action.Id, "exec");
-
-        var add = graph.Nodes.FirstOrDefault(n => n.Type == "math.add");
-        var constants = graph.Nodes.Where(n => n.Type == "constant.float").OrderBy(n => n.Id).Take(2).ToArray();
-        if (add is not null)
-            for (var i = 0; i < constants.Length; i++)
-            {
-                var connection = new GraphConnection(constants[i].Id, "value", add.Id, i == 0 ? "a" : "b");
-                if (!graph.Connections.Contains(connection)) graph.Connections.Add(connection);
-            }
-        graphValidation = graph.Validate();
-        console = graphValidation.IsValid ? "Graph auto-wired (exec and compatible float ports)." : string.Join("\n", graphValidation.Diagnostics);
-    }
-
     private void DrawGameUIPreview()
     {
         var draw = ImGui.GetBackgroundDrawList();
@@ -159,6 +129,12 @@ internal sealed partial class EditorGame : Game
             if (element is Button button) draw.AddText(min + new NumVector2(10, 12), ImGui.GetColorU32(new NumVector4(1, 1, 1, 1)), button.Label);
             if (element is Text text) draw.AddText(min, ImGui.GetColorU32(new NumVector4(1, 1, 1, 1)), text.Value);
         }
+        if (gameMessage != "")
+        {
+            var a = new NumVector2(viewMin.X + 16, viewMax.Y - 48);
+            draw.AddRectFilled(a, new(viewMax.X - 16, viewMax.Y - 10), Ink(Surface), 5);
+            draw.AddText(a + new NumVector2(12, 10), Ink(Green), gameMessage);
+        }
         draw.PopClipRect();
     }
 
@@ -170,16 +146,19 @@ internal sealed partial class EditorGame : Game
     private void StartPlay()
     {
         if (isPlaying) return;
+        var copy = scene.Clone();
+        if (!PreparePlay(copy)) return;
+        returnToGraph = graphPanel;
         CancelGesture();
         graphPanel = false;
         gameView = true;
         editScene = scene;
-        scene = scene.Clone();
+        scene = copy;
         simulationClock = new SimulationClock(TimeSpan.FromSeconds(1d / 60d));
+        simulationClock.BeforeStep += playingGraphs!.Step;
         isPlaying = true;
         status = "Игра запущена";
-        graphRun = new GraphInterpreter(graphRegistry).Run(graph);
-        console = graphRun.Success ? $"Play: сцена запущена; graph operations={graphRun.Operations}." : string.Join("\n", graphRun.Diagnostics);
+        console = "Игровая копия запущена";
     }
 
     private void StepPlay()
@@ -196,6 +175,9 @@ internal sealed partial class EditorGame : Game
         scene = editScene ?? scene;
         editScene = null;
         simulationClock = null;
+        graphPanel = returnToGraph;
+        playingGraphs = null;
+        gameMessage = "";
         isPlaying = false;
         gameView = false;
         if (selected is { } id && !scene.Exists(id)) selected = null;
@@ -218,6 +200,7 @@ internal sealed partial class EditorGame : Game
     private void NavigateHistory(bool undo)
     {
         if (isPlaying) return;
+        if (graphPanel) { GraphUndo(undo); return; }
         var center = Cell(ViewCenter);
         if (!(undo ? history.Undo() : history.Redo())) return;
         PruneSelection();
@@ -229,6 +212,7 @@ internal sealed partial class EditorGame : Game
     private void ReplaceScene(Scene replacement, string? path)
     {
         CancelGesture();
+        tabs.Clear(); active = null;
         scene = replacement;
         history = new SceneHistory(scene);
         savedRevision = null;
@@ -247,6 +231,7 @@ internal sealed partial class EditorGame : Game
         if (scenePath is null) { saveAsPopup = true; return false; }
         try
         {
+            SaveGraphs();
             SceneSerializer.Save(scene, scenePath);
             savedRevision = history.Revision; console = $"Сохранено: {scenePath}"; status = "Сцена сохранена";
             return true;
@@ -268,8 +253,12 @@ internal sealed partial class EditorGame : Game
         {
             if (projectPath is not null && !Path.IsPathRooted(path)) path = Path.Combine(Path.GetDirectoryName(projectPath)!, path);
             var fullPath = Path.GetFullPath(path);
-            CopyLooseAssets(Path.GetDirectoryName(fullPath)!);
+            var folder = Path.GetDirectoryName(fullPath)!;
+            bool relocating = projectPath == null && !tabs.Comparer.Equals(folder, Root);
+            SaveGraphs(relocating ? folder : null);
+            if (relocating) CopyLooseAssets(folder);
             SceneSerializer.Save(scene, fullPath);
+            if (relocating) RelocateGraphs(folder);
             scenePath = fullPath; ScanAssets(); savedRevision = history.Revision; console = $"Сохранено: {scenePath}"; status = "Сцена сохранена";
             return true;
         }

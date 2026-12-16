@@ -17,7 +17,7 @@ public partial class MainWindow : Window
     private string page = "projects";
     private string query = "";
     private Panel? projectCards;
-    private static readonly Uri Artwork = new("pack://application:,,,/assets/eclipse.jpg");
+    private static readonly Uri Artwork = new("pack://application:,,,/assets/citadel.png");
 
     private string NativeRoot
     {
@@ -33,18 +33,31 @@ public partial class MainWindow : Window
     private string ProjectsRoot => library.Settings.ProjectsDirectory ?? Path.Combine(InstallRoot, "Projects");
     private string SetupPath => Path.Combine(InstallRoot, "Setup", "DespaiR.Installer.exe");
 
-    public MainWindow()
+    public MainWindow() : this(null) { }
+
+    public MainWindow(ProjectLibrary? projects)
     {
         InitializeComponent();
+        Width = Math.Min(Width, SystemParameters.WorkArea.Width);
+        Height = Math.Min(Height, SystemParameters.WorkArea.Height);
         Loaded += (_, _) => Safe(Render);
-        try { library.Load(); }
-        catch (Exception ex) { LogError("Не удалось прочитать библиотеку проектов: " + ex.Message); }
+        SizeChanged += (_, _) =>
+        {
+            Brand.Height = ActualHeight < 650 ? 147 : 210;
+            BrandCredit.Visibility = ActualHeight < 650 ? Visibility.Collapsed : Visibility.Visible;
+            PageTitle.FontSize = ActualWidth < 950 ? 26 : 34;
+            if (compact != (ActualWidth < 1000)) { compact = !compact; Safe(Render); }
+        };
+        if (projects != null) library = projects;
+        else try { library.Load(); }
+            catch (Exception ex) { LogError("Не удалось прочитать библиотеку проектов: " + ex.Message); }
         Render();
     }
 
     private void Navigate(object sender, RoutedEventArgs e)
     {
         page = (string)((Button)sender).Tag;
+        BodyScroll.ScrollToTop();
         Safe(Render);
     }
 
@@ -52,26 +65,42 @@ public partial class MainWindow : Window
     {
         PageContent.Children.Clear();
         HeaderActions.Children.Clear();
-        foreach (var button in FindNavigationButtons(this))
-            button.Background = (string)button.Tag == page ? Brush("AccentDark") : Brushes.Transparent;
+        foreach (var button in new[] { Navprojects, Navversions, Navtemplates, Navdocs, Navsettings })
+        {
+            bool current = (string)button.Tag == page;
+            button.Background = current ? Brush("ActivePage") : Brushes.Transparent;
+            button.BorderBrush = current ? Brushes.Tomato : Brushes.Transparent;
+        }
         var versions = InstalledVersions();
-        StatusText.Text = $"Hub {typeof(MainWindow).Assembly.GetName().Version?.ToString(2)}   ·   Версий с Editor: {versions.Length}   ·   {InstallRoot}";
+        var installed = versions.FirstOrDefault(v => v.Editor != null && v.Version == library.Settings.DefaultVersion)
+            ?? versions.FirstOrDefault(v => v.Editor != null);
+        StatusMark.Fill = installed == null ? Brushes.Orange : Brushes.LightGreen;
+        StatusText.Text = installed == null ? "Редактор не установлен" : $"Движок установлен    ·    {installed.Version}";
+        StatusText.ToolTip = InstallRoot;
+        var versionFile = Path.Combine(AppContext.BaseDirectory, "hub-version.txt");
+        HubVersion.Text = "Hub " + (File.Exists(versionFile) ? File.ReadAllText(versionFile).Trim() : "Dev");
         PageTitle.Text = page switch
         {
-            "versions" => "Версии движка", "templates" => "Шаблоны", "docs" => "Документация",
-            "settings" => "Настройки", _ => "Проекты"
+            "versions" => "Версии движка",
+            "templates" => "Шаблоны",
+            "docs" => "Документация",
+            "settings" => "Настройки",
+            _ => "Проекты"
         };
         switch (page)
         {
             case "versions": RenderVersions(versions); break;
             case "templates":
-                AddTemplate("Пустой 2D", "Чистая сцена для нового проекта.", false);
-                AddTemplate("2D Изометрия", "Стартовая сцена с объектом на изометрической сетке.", true);
+                AddTemplate("2D", "Прямоугольная сетка для платформера или игры с видом сверху.", false);
+                AddTemplate("Изометрия", "Ромбовидная сетка для тактики или строительства.", true);
+                PageContent.Children.Add(GraphGuide());
                 break;
             case "docs":
+                PageContent.Children.Add(GraphGuide());
                 PageContent.Children.Add(ActionButton("Руководство по установке", () => OpenShell(Path.Combine(InstallRoot, "Hub", "INSTALLER.md"))));
                 PageContent.Children.Add(ActionButton("Папка проектов", () => { Directory.CreateDirectory(ProjectsRoot); OpenShell(ProjectsRoot); }));
-                PageContent.Children.Add(ActionButton("Журнал ошибок Hub", () => {
+                PageContent.Children.Add(ActionButton("Журнал ошибок Hub", () =>
+                {
                     Directory.CreateDirectory(ProjectLibrary.Profile);
                     var path = Path.Combine(ProjectLibrary.Profile, "hub.log");
                     using (File.Open(path, FileMode.OpenOrCreate)) { }
@@ -83,140 +112,9 @@ public partial class MainWindow : Window
         }
     }
 
-    private static IEnumerable<Button> FindNavigationButtons(DependencyObject parent)
+    private Button ProjectMenu(HubProject project)
     {
-        if (parent is Button { Tag: string } button) yield return button;
-        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
-            foreach (var child in FindNavigationButtons(VisualTreeHelper.GetChild(parent, i))) yield return child;
-    }
-
-    private void RenderProjects()
-    {
-        var last = library.Projects.Where(p => p.LastOpened.HasValue && File.Exists(p.Path)).MaxBy(p => p.LastOpened);
-        var open = new Button { Content = "Открыть…" };
-        var openMenu = new ContextMenu();
-        openMenu.Items.Add(Menu("Файл project.json…", () => Import(false)));
-        openMenu.Items.Add(Menu("Папка проекта…", () => Import(true)));
-        open.Click += (_, _) => { openMenu.PlacementTarget = open; openMenu.IsOpen = true; };
-        HeaderActions.Children.Add(open);
-        HeaderActions.Children.Add(ActionButton("+ Создать проект", () => CreateProject(), true));
-
-        var hero = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(22, 16, 22, 16) };
-        if (last is not null) hero.Children.Add(Label("ПОСЛЕДНИЙ ПРОЕКТ", 12, true));
-        var title = Label(last is null ? "Начните новый проект" : last.Name, 33);
-        title.FontFamily = new FontFamily("Georgia");
-        hero.Children.Add(title);
-        hero.Children.Add(Label(last is null ? ProjectsRoot : $"DespaiR Engine {last.EngineVersion} · {last.LastOpenedText}", 14, true));
-        var actions = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
-        if (last is not null)
-        {
-            var resume = AsyncButton("▶  Продолжить", () => Launch(last));
-            resume.Background = Brush("TextPrimary");
-            resume.Foreground = Brush("Graphite");
-            actions.Children.Add(resume);
-        }
-        else
-        {
-            actions.Children.Add(ActionButton("Создать проект", () => CreateProject(), true));
-            actions.Children.Add(ActionButton("Открыть папку…", () => Import(true)));
-        }
-        hero.Children.Add(actions);
-        var scene = LoadImage(last?.BannerPath) ?? new BitmapImage(Artwork);
-        var layers = new Grid { MinHeight = 198, Background = new ImageBrush(scene) { Stretch = Stretch.UniformToFill, AlignmentY = AlignmentY.Center } };
-        layers.Children.Add(new Border { Background = new LinearGradientBrush(Color.FromArgb(245, 9, 9, 10), Color.FromArgb(34, 9, 9, 10), 0) });
-        layers.Children.Add(hero);
-        var banner = Card(layers);
-        banner.ClipToBounds = true;
-        banner.Padding = new Thickness(0);
-        PageContent.Children.Add(banner);
-
-        var toolbar = new WrapPanel { Margin = new Thickness(0, 6, 0, 8) };
-        var all = Label("Все проекты", 22);
-        all.FontWeight = FontWeights.SemiBold;
-        all.Margin = new Thickness(0, 0, 16, 8);
-        toolbar.Children.Add(all);
-        var search = Field("Поиск по имени или пути", query, 194);
-        toolbar.Children.Add(search);
-        var sort = new ComboBox { ItemsSource = new[] { "Последний запуск", "Имя" }, SelectedIndex = library.Settings.SortByName ? 1 : 0, Margin = new Thickness(8, 0, 8, 6), VerticalAlignment = VerticalAlignment.Bottom, MinHeight = 32 };
-        AutomationName(sort, "Сортировка");
-        toolbar.Children.Add(sort);
-        toolbar.Children.Add(ActionButton("▦", () => { library.Settings.Tiles = true; library.Save(); Render(); }, library.Settings.Tiles));
-        toolbar.Children.Add(ActionButton("☰", () => { library.Settings.Tiles = false; library.Save(); Render(); }, !library.Settings.Tiles));
-        AutomationName(toolbar.Children[^2], "Плитки");
-        AutomationName(toolbar.Children[^1], "Список");
-        PageContent.Children.Add(toolbar);
-        projectCards = library.Settings.Tiles ? new WrapPanel() : new StackPanel();
-        PageContent.Children.Add(projectCards);
-        search.TextChanged += (_, _) => { query = search.Text; DrawProjects(); };
-        sort.SelectionChanged += (_, _) => Safe(() => { library.Settings.SortByName = sort.SelectedIndex == 1; library.Save(); DrawProjects(); });
-        DrawProjects();
-    }
-
-    private void DrawProjects()
-    {
-        projectCards!.Children.Clear();
-        var filtered = library.Projects.Where(p => p.Name.Contains(query, StringComparison.OrdinalIgnoreCase) || p.Path.Contains(query, StringComparison.OrdinalIgnoreCase));
-        var sorted = library.Settings.SortByName ? filtered.OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
-            : filtered.OrderByDescending(p => p.LastOpened).ThenBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase);
-        if (!library.Settings.Tiles && sorted.Any())
-        {
-            var headings = ProjectColumns();
-            Put(headings, Label("Название", 13, true), 0);
-            Put(headings, Label("Версия", 13, true), 1);
-            Put(headings, Label("Последний запуск", 13, true), 2);
-            projectCards.Children.Add(headings);
-        }
-        foreach (var p in sorted)
-        {
-            if (!library.Settings.Tiles)
-            {
-                projectCards.Children.Add(ProjectRow(p));
-                continue;
-            }
-            var details = new StackPanel();
-            if (LoadImage(p.CoverPath) is { } cover)
-                details.Children.Add(new Image { Source = cover, Height = library.Settings.Tiles ? 96 : 56, Stretch = Stretch.UniformToFill, ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Left, Width = library.Settings.Tiles ? 232 : 100 });
-            details.Children.Add(Label(p.Name, 19));
-            details.Children.Add(Label(p.Path, 12, true));
-            bool exists = File.Exists(p.Path);
-            details.Children.Add(Label(exists ? $"Версия {p.EngineVersion ?? "не указана"} · {p.LastOpenedText}" : "Папка проекта недоступна", 12, true));
-            var buttons = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
-            if (exists)
-            {
-                buttons.Children.Add(AsyncButton("Открыть", () => Launch(p)));
-                buttons.Children.Add(ActionButton("Проводник", () => OpenShell(Path.GetDirectoryName(p.Path)!)));
-                buttons.Children.Add(ActionButton("Обложка…", () => { if (PickImage() is { } image) { library.ChangeProject(p, "cover", image); Render(); } }));
-                buttons.Children.Add(ActionButton("Версия…", () => ChooseVersion(p)));
-            }
-            else buttons.Children.Add(ActionButton("Указать новый путь…", () => Import(true, p)));
-            buttons.Children.Add(ActionButton("Убрать", () => { if (Confirm($"Убрать «{p.Name}» из библиотеки? Файлы сохранятся.")) { library.Remove(p); Render(); } }));
-            details.Children.Add(buttons);
-            var card = Card(details);
-            if (library.Settings.Tiles) { card.Width = 270; card.Margin = new Thickness(0, 0, 10, 10); }
-            projectCards.Children.Add(card);
-        }
-        if (projectCards.Children.Count == 0) projectCards.Children.Add(Label(query.Length == 0 ? "В библиотеке пока нет проектов." : "По вашему запросу ничего не найдено.", 14, true));
-    }
-
-    private FrameworkElement ProjectRow(HubProject project)
-    {
-        var row = ProjectColumns();
         bool exists = File.Exists(project.Path);
-        var summary = new DockPanel { Margin = new Thickness(0, 0, 12, 0) };
-        var picture = new Image { Width = 96, Height = 50, Stretch = Stretch.UniformToFill, ClipToBounds = true,
-            Source = LoadImage(project.CoverPath) ?? new BitmapImage(Artwork), Margin = new Thickness(0, 0, 12, 0) };
-        summary.Children.Add(picture);
-        var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        info.Children.Add(AsyncButton(project.Name, () => Launch(project)));
-        var path = Label(Path.GetDirectoryName(project.Path)!, 12, true);
-        path.TextWrapping = TextWrapping.NoWrap;
-        path.TextTrimming = TextTrimming.CharacterEllipsis;
-        path.ToolTip = project.Path;
-        info.Children.Add(path);
-        summary.Children.Add(info);
-        Put(row, summary, 0);
-        Put(row, Label(project.EngineVersion ?? "—", 13), 1);
-        Put(row, Label(exists ? project.LastOpenedText : "Папка недоступна", 13, true), 2);
         var more = new Button { Content = "⋯", ToolTip = "Действия проекта", Padding = new Thickness(8, 4, 8, 4) };
         AutomationName(more, "Действия проекта " + project.Name);
         var menu = new ContextMenu();
@@ -230,8 +128,11 @@ public partial class MainWindow : Window
         else menu.Items.Add(Menu("Указать новый путь…", () => Import(true, project)));
         menu.Items.Add(Menu("Убрать из списка", () => { if (Confirm($"Убрать «{project.Name}» из библиотеки? Файлы сохранятся.")) { library.Remove(project); Render(); } }));
         more.Click += (_, _) => { menu.PlacementTarget = more; menu.IsOpen = true; };
-        Put(row, more, 3);
-        return new Border { Child = row, BorderThickness = new Thickness(0, 1, 0, 0), BorderBrush = Brush("PanelRaised"), Padding = new Thickness(0, 7, 0, 4) };
+        more.Background = Brushes.Transparent;
+        more.BorderThickness = new Thickness(0);
+        more.FontSize = 20;
+        more.Margin = new Thickness(0);
+        return more;
     }
 
     private MenuItem Menu(string label, Action action)
@@ -245,8 +146,8 @@ public partial class MainWindow : Window
     {
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(77) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(122) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(98) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(155) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(42) });
         return grid;
     }
@@ -273,16 +174,41 @@ public partial class MainWindow : Window
         catch (Exception ex) { ShowError(ex.Message); }
     }
 
-    private void AddTemplate(string title, string description, bool isometric)
+    private static Border GraphGuide()
     {
-        var content = new StackPanel();
-        content.Children.Add(Label(title, 21));
-        content.Children.Add(Label(description, 14, true));
-        content.Children.Add(ActionButton("Создать проект", () => CreateProject(isometric), true));
-        PageContent.Children.Add(Card(content));
+        var info = new StackPanel();
+        info.Children.Add(Label("Первый граф за минуту", 21));
+        info.Children.Add(Label("1. Создайте проект с примером Graph и откройте вкладку DespaiR Graph.", 15));
+        info.Children.Add(Label("2. Нажмите «Играть», затем «Действие». Дракон сдвинется на две клетки.", 15));
+        info.Children.Add(Label("3. Остановите игру, снимите флажок «Можно двигаться» и повторите запуск. Вторая ветка покажет сообщение.", 15));
+        return Card(info);
     }
 
-    private void CreateProject(bool isometric = true)
+    private void AddTemplate(string title, string description, bool isometric)
+    {
+        var row = new DockPanel();
+        var drawing = new System.Windows.Controls.Canvas { Width = 140, Height = 110, ClipToBounds = true, Margin = new(0, 0, 16, 0), Background = Brush("Graphite") };
+        for (int i = -8; i <= 8; i++)
+        {
+            void Line(double x, double y, double x2, double y2) => drawing.Children.Add(new System.Windows.Shapes.Line { X1 = x, Y1 = y, X2 = x2, Y2 = y2, Stroke = Brush("Line") });
+            int v = i * 20;
+            if (isometric) { Line(0, v, 140, v + 70); Line(0, v, 140, v - 70); }
+            else { Line(v, 0, v, 110); Line(0, v, 140, v); }
+        }
+        var image = new Image { Source = new BitmapImage(new Uri("pack://application:,,,/assets/dragon.png")), Width = 78, Height = 78 };
+        Canvas.SetLeft(image, 31); Canvas.SetTop(image, 16); drawing.Children.Add(image);
+        row.Children.Add(drawing);
+        var content = new StackPanel();
+        content.Children.Add(Label(title, 22));
+        content.Children.Add(Label(description, 15, true));
+        var buttons = new WrapPanel { Margin = new(0, 8, 0, 0) };
+        buttons.Children.Add(ActionButton("Пустой проект", () => CreateProject(isometric)));
+        buttons.Children.Add(ActionButton("Пример Graph", () => CreateProject(isometric, true), true));
+        content.Children.Add(buttons); row.Children.Add(content);
+        PageContent.Children.Add(Card(row));
+    }
+
+    private void CreateProject(bool isometric = false, bool example = false)
     {
         var versions = InstalledVersions().Where(v => v.Editor is not null).ToArray();
         if (versions.Length == 0) { page = "versions"; Render(); throw new InvalidOperationException("Установите версию движка с Editor."); }
@@ -292,7 +218,7 @@ public partial class MainWindow : Window
         var folder = Field("Папка проекта", ProjectsRoot, 0);
         folder.IsReadOnly = true;
         var version = new ComboBox { ItemsSource = versions.Select(v => v.Version), SelectedItem = versions.Any(v => v.Version == library.Settings.DefaultVersion) ? library.Settings.DefaultVersion : versions[0].Version, Margin = new Thickness(0, 0, 0, 8) };
-        var template = new ComboBox { ItemsSource = new[] { "Пустой 2D", "2D Изометрия" }, SelectedIndex = isometric ? 1 : 0, Margin = new Thickness(0, 0, 0, 8) };
+        var template = new ComboBox { ItemsSource = new[] { "2D", "Изометрия" }, SelectedIndex = isometric ? 1 : 0, Margin = new Thickness(0, 0, 0, 8) };
         string? customFolder = null;
         string? image = null;
         var cover = ActionButton("Выбрать обложку…", () => { if (PickImage() is { } path) { image = path; } });
@@ -302,13 +228,18 @@ public partial class MainWindow : Window
         body.Children.Add(name);
         body.Children.Add(Label("Папка проекта", 13));
         body.Children.Add(folder);
-        body.Children.Add(ActionButton("Выбрать другую папку…", () => {
+        body.Children.Add(ActionButton("Выбрать другую папку…", () =>
+        {
             if (PickFolder("Выберите пустую папку проекта", ProjectsRoot) is { } path) { customFolder = path; folder.Text = path; }
         }));
         body.Children.Add(Label("Версия движка", 13));
         body.Children.Add(version);
         body.Children.Add(Label("Шаблон", 13));
         body.Children.Add(template);
+        var sample = new CheckBox { Content = "Добавить дракона и пример DespaiR Graph", IsChecked = example, Margin = new(0, 4, 0, 12) };
+        body.Children.Add(sample);
+        if (example && versions.Any(v => Version.TryParse(v.Version, out var parsed) && parsed >= new Version(0, 1, 12))) version.SelectedIndex = 0;
+        body.Children.Add(Label("Обложка проекта", 13));
         body.Children.Add(cover);
         body.Children.Add(preview);
         HubProject? created = null;
@@ -319,7 +250,7 @@ public partial class MainWindow : Window
                 Path.GetFileNameWithoutExtension(title).ToUpperInvariant() is "CON" or "PRN" or "AUX" or "NUL" ||
                 System.Text.RegularExpressions.Regex.IsMatch(title, @"^(COM|LPT)[1-9¹²³](\.|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
                 throw new InvalidDataException("Введите допустимое имя папки проекта.");
-            created = library.Create(customFolder ?? Path.Combine(ProjectsRoot, title), title, (string)version.SelectedItem!, template.SelectedIndex == 1, image);
+            created = library.Create(customFolder ?? Path.Combine(ProjectsRoot, title), title, (string)version.SelectedItem!, template.SelectedIndex == 1, image, sample.IsChecked == true);
         });
         if (created is null) return;
         page = "projects";
@@ -497,6 +428,7 @@ public partial class MainWindow : Window
     {
         var settings = library.Settings;
         var body = new StackPanel();
+        body.Children.Add(Label("Пути и инструменты", 22));
         var projects = Field("Папка проектов", ProjectsRoot, 0);
         var installs = Field("Папка установки", InstallRoot, 0);
         var editor = Field("Внешний редактор", settings.ExternalEditor ?? "", 0);
@@ -506,7 +438,13 @@ public partial class MainWindow : Window
         body.Children.Add(installs);
         body.Children.Add(Label("Внешний редактор", 13));
         body.Children.Add(editor);
-        body.Children.Add(AsyncButton("Обновить Hub из GitHub…", () => OpenOnlineSetup(true)));
+        var updates = new StackPanel();
+        updates.Children.Add(Label("Обновления Hub", 22));
+        updates.Children.Add(Label("Для установки редактора откройте «Версии движка». Обновление Hub не меняет привязки проектов.", 15, true));
+        var update = AsyncButton("Обновить Hub из GitHub…", () => OpenOnlineSetup(true));
+        update.HorizontalAlignment = HorizontalAlignment.Left;
+        updates.Children.Add(update);
+        PageContent.Children.Add(Card(updates));
         body.Children.Add(ActionButton("Сохранить", () =>
         {
             string? Absolute(string value) => string.IsNullOrWhiteSpace(value) ? null : Path.GetFullPath(value.Trim());
@@ -523,8 +461,19 @@ public partial class MainWindow : Window
 
     private void Dialog(string title, StackPanel body, string action, Action submit)
     {
-        var window = new Window { Owner = this, Title = title, Width = 480, Height = 470, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Background = Brush("Graphite"), Foreground = Brush("TextPrimary"), FontFamily = FontFamily, FontSize = FontSize, ShowInTaskbar = false };
+        var window = new Window
+        {
+            Owner = this,
+            Title = title,
+            Width = 520,
+            Height = Math.Min(650, SystemParameters.WorkArea.Height),
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = Brush("Graphite"),
+            Foreground = Brush("TextPrimary"),
+            FontFamily = FontFamily,
+            FontSize = FontSize,
+            ShowInTaskbar = false
+        };
         var layout = new DockPanel { Margin = new Thickness(18) };
         var actions = new WrapPanel();
         DockPanel.SetDock(actions, Dock.Bottom);
@@ -545,7 +494,7 @@ public partial class MainWindow : Window
     private Button ActionButton(string caption, Action action, bool primary = false)
     {
         var button = new Button { Content = caption };
-        if (primary) button.Background = Brush("Accent");
+        if (primary) { button.Background = Brush("Accent"); button.BorderBrush = Brushes.Tomato; button.FontWeight = FontWeights.SemiBold; }
         button.Click += (_, _) => Safe(action);
         return button;
     }
@@ -553,7 +502,7 @@ public partial class MainWindow : Window
     private Button AsyncButton(string caption, Func<Task> action, bool primary = false)
     {
         var button = new Button { Content = caption };
-        if (primary) button.Background = Brush("Accent");
+        if (primary) { button.Background = Brush("Accent"); button.BorderBrush = Brushes.Tomato; button.FontWeight = FontWeights.SemiBold; }
         button.Click += async (_, _) =>
         {
             button.IsEnabled = false;
@@ -564,19 +513,39 @@ public partial class MainWindow : Window
         return button;
     }
 
-    private static TextBlock Label(string text, double size, bool muted = false) => new() {
-        Text = text, FontSize = size, Foreground = Brush(muted ? "TextMuted" : "TextPrimary"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 5)
+    private static TextBlock Label(string text, double size, bool muted = false) => new()
+    {
+        Text = text,
+        FontSize = size,
+        Foreground = Brush(muted ? "TextMuted" : "TextPrimary"),
+        TextWrapping = TextWrapping.Wrap,
+        Margin = new Thickness(0, 0, 0, 5)
     };
 
-    private static Border Card(UIElement child) => new() {
-        Child = child, Padding = new Thickness(16), Background = Brush("Panel"), BorderBrush = Brush("PanelRaised"), BorderThickness = new Thickness(1),
-        CornerRadius = new CornerRadius(8), Margin = new Thickness(0, 0, 0, 10)
+    private static Border Card(UIElement child) => new()
+    {
+        Child = child,
+        Padding = new Thickness(16),
+        Background = Brush("Panel"),
+        BorderBrush = Brush("PanelRaised"),
+        BorderThickness = new Thickness(1),
+        CornerRadius = new CornerRadius(8),
+        Margin = new Thickness(0, 0, 0, 10)
     };
 
     private static TextBox Field(string caption, string value, double width)
     {
-        var box = new TextBox { Text = value, MinHeight = 32, Padding = new Thickness(8, 5, 8, 5), Margin = new Thickness(0, 0, 0, 8),
-            Background = Brush("PanelRaised"), Foreground = Brush("TextPrimary"), CaretBrush = Brush("TextPrimary"), ToolTip = caption };
+        var box = new TextBox
+        {
+            Text = value,
+            MinHeight = 32,
+            Padding = new Thickness(8, 5, 8, 5),
+            Margin = new Thickness(0, 0, 0, 8),
+            Background = Brush("PanelRaised"),
+            Foreground = Brush("TextPrimary"),
+            CaretBrush = Brush("TextPrimary"),
+            ToolTip = caption
+        };
         if (width > 0) box.Width = width;
         AutomationName(box, caption);
         return box;

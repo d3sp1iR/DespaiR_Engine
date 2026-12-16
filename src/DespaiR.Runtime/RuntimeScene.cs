@@ -11,6 +11,17 @@ public sealed class RuntimeScene
     private Scene scene;
     private EntityId hero;
     private SimulationClock clock;
+    private SceneGraphs? graphs;
+    public string Message { get; private set; } = "";
+    public void TriggerButton() => graphs?.Send("event.ui");
+    private void AttachGraphs()
+    {
+        var folder = Path.GetDirectoryName(scenePath)!;
+        var root = Path.GetFileName(folder).Equals("Scenes", StringComparison.OrdinalIgnoreCase) ? Path.GetDirectoryName(folder)! : folder;
+        Message = "";
+        graphs = new SceneGraphs(scene, GraphNodeRegistry.CreateDefault(), file => GraphSerializer.Load(Path.Combine(root, file)), text => Message = text);
+        clock.BeforeStep += graphs.Step;
+    }
     private (int X, int Y)? destination;
 
     public RuntimeScene(string scenePath, TimeSpan? fixedStep = null)
@@ -20,6 +31,7 @@ public sealed class RuntimeScene
         if (this.fixedStep <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(fixedStep));
         (scene, hero) = Load();
         clock = new SimulationClock(this.fixedStep);
+        AttachGraphs();
     }
 
     public Scene Scene => scene;
@@ -43,6 +55,7 @@ public sealed class RuntimeScene
     {
         (scene, hero) = Load();
         clock = new SimulationClock(fixedStep);
+        AttachGraphs();
         destination = null;
     }
 

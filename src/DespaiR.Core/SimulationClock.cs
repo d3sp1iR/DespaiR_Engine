@@ -11,6 +11,7 @@ public sealed class SimulationClock
         FixedTimeStep = fixedTimeStep;
     }
 
+    public event Action? BeforeStep;
     public TimeSpan FixedTimeStep { get; }
     public bool IsPaused { get; private set; }
     public long StepCount { get; private set; }
@@ -30,6 +31,7 @@ public sealed class SimulationClock
         var steps = 0;
         while (accumulatedTicks >= FixedTimeStep.Ticks)
         {
+            BeforeStep?.Invoke();
             scene.Simulate(FixedTimeStep);
             accumulatedTicks -= FixedTimeStep.Ticks;
             StepCount++;
@@ -43,6 +45,7 @@ public sealed class SimulationClock
     {
         ArgumentNullException.ThrowIfNull(scene);
         if (!IsPaused) throw new InvalidOperationException("Single stepping requires a paused clock.");
+        BeforeStep?.Invoke();
         scene.Simulate(FixedTimeStep);
         StepCount++;
     }

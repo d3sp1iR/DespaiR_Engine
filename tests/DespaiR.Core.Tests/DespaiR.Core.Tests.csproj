@@ -7,6 +7,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../../samples/Graph/Branch.drgraph" LogicalName="DespaiR.Branch" />
     <ProjectReference Include="../../src/DespaiR.Core/DespaiR.Core.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="xunit" Version="2.9.3" />

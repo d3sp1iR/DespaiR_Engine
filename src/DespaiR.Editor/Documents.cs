@@ -103,10 +103,10 @@ internal sealed partial class EditorGame
 
     private void CopyLooseAssets(string newFolder)
     {
-        if (projectPath != null || newFolder == Root) return;
-        foreach (var path in scene.EntityIds.Select(id => scene.Appearance(id).Image).OfType<string>().Distinct())
+        foreach (var path in scene.EntityIds.Select(id => scene.Appearance(id).Image).Concat(scene.EntityIds.Select(scene.GraphPath)).OfType<string>().Distinct())
         {
             var src = Path.Combine(Root, path);
+            if (tabs.ContainsKey(src)) continue;
             var dst = Path.Combine(newFolder, path);
             if (!File.Exists(src)) throw new FileNotFoundException(src);
             if (File.Exists(dst) && File.ReadAllBytes(src).SequenceEqual(File.ReadAllBytes(dst))) continue;
@@ -190,7 +190,7 @@ internal sealed partial class EditorGame
         saveAsName = action switch
         {
             FileAction.Save => scenePath ?? Path.Combine(Root, "scene.scene.json"),
-            FileAction.Graph => graphPath ?? Path.Combine(Root, "editor.drgraph"),
+            FileAction.Graph => active?.File ?? Path.Combine(Root, "editor.drgraph"),
             FileAction.Open => scenePath ?? Root + Path.DirectorySeparatorChar,
             _ => Root + Path.DirectorySeparatorChar
         };
@@ -209,10 +209,7 @@ internal sealed partial class EditorGame
             {
                 case FileAction.Import: Import(file, ViewCenter, importTarget); break;
                 case FileAction.Graph:
-                    graph = GraphSerializer.Load(file);
-                    graphPath = file;
-                    selectedGraphNode = null;
-                    graphValidation = graph.Validate();
+                    LoadGraph(file);
                     break;
                 case FileAction.Open: ReplaceScene(SceneSerializer.Load(file), file); break;
                 case FileAction.Save:
@@ -241,7 +238,7 @@ internal sealed partial class EditorGame
         if (confirm) { confirm = false; ImGui.OpenPopup(changes); }
         if (ImGui.BeginPopupModal(changes, flags))
         {
-            ImGui.TextUnformatted(SceneName);
+            ImGui.TextUnformatted(SceneName + (GraphDirty ? " + DespaiR Graph" : ""));
             if (ActionButton(T("Сохранить", "Save"), true))
             {
                 if (Save()) { ImGui.CloseCurrentPopup(); Continue(); }

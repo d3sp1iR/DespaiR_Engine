@@ -1,0 +1,84 @@
+{
+  "Version": 1,
+  "Id": "516bd2f5a905464e86b35676da70c985",
+  "Nodes": [
+    {
+      "Id": "click",
+      "Type": "event.ui",
+      "Name": "",
+      "X": 0,
+      "Y": 40,
+      "Values": {}
+    },
+    {
+      "Id": "enabled",
+      "Type": "variable.get",
+      "Name": "",
+      "X": 0,
+      "Y": 203,
+      "Values": {
+        "key": "Можно двигаться"
+      }
+    },
+    {
+      "Id": "check",
+      "Type": "branch",
+      "Name": "",
+      "X": 280,
+      "Y": 40,
+      "Values": {
+        "condition": true
+      }
+    },
+    {
+      "Id": "move",
+      "Type": "scene.move",
+      "Name": "",
+      "X": 560,
+      "Y": 0,
+      "Values": {
+        "x": 2,
+        "y": 0
+      }
+    },
+    {
+      "Id": "message",
+      "Type": "message",
+      "Name": "",
+      "X": 560,
+      "Y": 210,
+      "Values": {
+        "text": "Движение запрещено"
+      }
+    }
+  ],
+  "Connections": [
+    {
+      "FromNode": "click",
+      "FromPort": "exec",
+      "ToNode": "check",
+      "ToPort": "exec"
+    },
+    {
+      "FromNode": "enabled",
+      "FromPort": "value",
+      "ToNode": "check",
+      "ToPort": "condition"
+    },
+    {
+      "FromNode": "check",
+      "FromPort": "true",
+      "ToNode": "move",
+      "ToPort": "exec"
+    },
+    {
+      "FromNode": "check",
+      "FromPort": "false",
+      "ToNode": "message",
+      "ToPort": "exec"
+    }
+  ],
+  "Variables": {
+    "Можно двигаться": true
+  }
+}
