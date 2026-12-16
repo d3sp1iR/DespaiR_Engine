@@ -14,6 +14,22 @@ internal sealed class ImGuiRenderer : IDisposable
     private readonly BasicEffect effect;
     private readonly RasterizerState rasterizer = new() { CullMode = CullMode.None, ScissorTestEnable = true };
     private Texture2D fontTexture = null!;
+    private readonly Dictionary<IntPtr, Texture2D> textures = [];
+    private int nextTexture = 2;
+    public ImFontPtr Heading { get; }
+    public IntPtr Logo { get; }
+    public IntPtr Register(Texture2D texture)
+    {
+        IntPtr key = nextTexture++;
+        textures.Add(key, texture);
+        return key;
+    }
+
+    public void Release(IntPtr key)
+    {
+        if (textures.Remove(key, out var texture)) texture.Dispose();
+    }
+
     private int wheel;
     private bool frameBegun;
     private bool disposed;
@@ -24,12 +40,16 @@ internal sealed class ImGuiRenderer : IDisposable
         device = game.GraphicsDevice;
         ImGui.CreateContext();
         var io = ImGui.GetIO();
+        io.ConfigFlags |= ImGuiConfigFlags.NavEnableKeyboard;
         io.BackendFlags |= ImGuiBackendFlags.RendererHasVtxOffset;
         var font = FindFont();
         if (font is not null)
-            io.Fonts.AddFontFromFileTTF(font, 18, null, io.Fonts.GetGlyphRangesCyrillic());
+        {
+            io.Fonts.AddFontFromFileTTF(font, 15, null, io.Fonts.GetGlyphRangesCyrillic());
+            Heading = io.Fonts.AddFontFromFileTTF(font, 22, null, io.Fonts.GetGlyphRangesCyrillic());
+        }
         else
-            io.Fonts.AddFontDefault();
+            Heading = io.Fonts.AddFontDefault();
         io.Fonts.GetTexDataAsRGBA32(out IntPtr pixels, out int width, out int height, out int bytesPerPixel);
         var data = new byte[width * height * bytesPerPixel];
         Marshal.Copy(pixels, data, 0, data.Length);
@@ -38,12 +58,15 @@ internal sealed class ImGuiRenderer : IDisposable
         io.Fonts.SetTexID((IntPtr)1);
         io.Fonts.ClearTexData();
         effect = new BasicEffect(device) { VertexColorEnabled = true, TextureEnabled = true, World = Matrix.Identity, View = Matrix.Identity };
+        using var artwork = typeof(ImGuiRenderer).Assembly.GetManifestResourceStream("DespaiR.Dragon")!;
+        Logo = Register(Texture2D.FromStream(device, artwork));
         game.Window.TextInput += OnTextInput;
     }
 
     private static string? FindFont()
     {
         string[] paths = [
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Fonts), "segoeui.ttf"),
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
             "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
             "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
@@ -124,7 +147,10 @@ internal sealed class ImGuiRenderer : IDisposable
             for (int c = 0; c < list.CmdBuffer.Size; c++)
             {
                 var command = list.CmdBuffer[c];
-                if (command.UserCallback != IntPtr.Zero || command.TextureId != (IntPtr)1) continue;
+                if (command.UserCallback != IntPtr.Zero) continue;
+                if (command.TextureId == (IntPtr)1) effect.Texture = fontTexture;
+                else if (textures.TryGetValue(command.TextureId, out var texture)) effect.Texture = texture;
+                else continue;
                 var clip = command.ClipRect;
                 int x = Math.Max(0, (int)(clip.X - drawData.DisplayPos.X));
                 int y = Math.Max(0, (int)(clip.Y - drawData.DisplayPos.Y));
@@ -148,6 +174,7 @@ internal sealed class ImGuiRenderer : IDisposable
         if (disposed) return;
         disposed = true;
         game.Window.TextInput -= OnTextInput;
+        foreach (var texture in textures.Values) texture.Dispose();
         fontTexture.Dispose();
         effect.Dispose();
         rasterizer.Dispose();

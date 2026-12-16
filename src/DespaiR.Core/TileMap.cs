@@ -49,7 +49,7 @@ public sealed class TileMap
         return copy;
     }
 
-    internal IEnumerable<(int X, int Y, TileCell Cell)> Enumerate()
+    public IEnumerable<(int X, int Y, TileCell Cell)> Enumerate()
     {
         for (var y = 0; y < Height; y++)
             for (var x = 0; x < Width; x++)

@@ -55,7 +55,7 @@ public sealed class ProjectLibrary
             Directory.CreateDirectory(Path.Combine(stage, "Scenes"));
             const string scene = "Scenes/start.scene.json";
             var entities = isometric ? """[{ "id": "1", "position": { "x": 7, "y": 7 } }]""" : "[]";
-            File.WriteAllText(Path.Combine(stage, scene), $$"""{"format":"despair.scene","version":1,"entities":{{entities}}}""");
+            File.WriteAllText(Path.Combine(stage, scene), $$"""{"format":"despair.scene","version":1,"orthogonal":{{(isometric ? "false" : "true")}},"entities":{{entities}}}""");
             var document = JsonSerializer.SerializeToNode(new { format = "despair.project", version = 1, name, engineVersion, startScene = scene })!.AsObject();
             if (image is not null) document["cover"] = CopyCover(stage, image);
             File.WriteAllText(Path.Combine(stage, "project.json"), document.ToJsonString(JsonOptions));

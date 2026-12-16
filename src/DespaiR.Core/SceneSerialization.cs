@@ -78,12 +78,14 @@ public static class SceneSerializer
         {
             Format = Format,
             Version = CurrentVersion,
+            Orthogonal = scene.Orthogonal,
             Entities = scene.Entities
                 .OrderBy(pair => pair.Key)
                 .Select(pair => new EntityResource
                 {
                     Id = pair.Key.Value.ToString(System.Globalization.CultureInfo.InvariantCulture),
                     Name = scene.GetName(pair.Key),
+                    Appearance = scene.Appearance(pair.Key),
                     Position = new PositionResource { X = pair.Value.Value.X, Y = pair.Value.Value.Y }
                 })
                 .ToList(),
@@ -145,7 +147,7 @@ public static class SceneSerializer
             if (!root.TryGetProperty("entities", out var entities) || entities.ValueKind != JsonValueKind.Array)
                 throw Invalid(path, "'entities' must be an array");
 
-            var scene = new Scene();
+            var scene = new Scene { Orthogonal = root.TryGetProperty("orthogonal", out var flat) && flat.ValueKind == JsonValueKind.True };
             if (version >= 2 && root.TryGetProperty("tileMap", out var tileMap))
             {
                 if (tileMap.ValueKind != JsonValueKind.Object || !tileMap.TryGetProperty("width", out var width) || !width.TryGetInt32(out var w) || !tileMap.TryGetProperty("height", out var height) || !height.TryGetInt32(out var h))
@@ -179,6 +181,11 @@ public static class SceneSerializer
                 var x = RequiredFloat(position, "x", path);
                 var y = RequiredFloat(position, "y", path);
                 scene.AddLoadedEntity(id, new Vector2(x, y));
+                if (item.TryGetProperty("appearance", out var appearance))
+                {
+                    try { scene.SetAppearance(id, appearance.Deserialize<SpriteAppearance>(JsonOptions) ?? throw Invalid(path, "missing appearance")); }
+                    catch (ArgumentException ex) { throw Invalid(path, ex.Message); }
+                }
                 if (item.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(name.GetString()))
                     scene.SetName(id, name.GetString()!);
             }
@@ -232,6 +239,7 @@ public static class SceneSerializer
 
     private sealed class SceneResource
     {
+        public bool Orthogonal { get; set; }
         public string Format { get; set; } = "";
         public int Version { get; set; }
         public List<EntityResource> Entities { get; set; } = [];
@@ -254,6 +262,7 @@ public static class SceneSerializer
 
     private sealed class EntityResource
     {
+        public SpriteAppearance? Appearance { get; set; }
         public string Id { get; set; } = "";
         public string Name { get; set; } = "";
         public PositionResource Position { get; set; } = new();

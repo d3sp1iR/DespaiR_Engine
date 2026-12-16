@@ -23,5 +23,6 @@
     <ProjectReference Include="../DespaiR.Distribution/DespaiR.Distribution.csproj" />
     <Resource Include="assets/icon.ico" />
     <Resource Include="../../design_resources/eclipse.jpg" Link="assets/eclipse.jpg" />
+    <Resource Include="../../design_resources/dragon.png" Link="assets/dragon.png" />
   </ItemGroup>
 </Project>

@@ -11,8 +11,12 @@
             <ScrollViewer VerticalScrollBarVisibility="Auto">
                 <StackPanel>
                     <Grid Height="145" Margin="0,0,0,10">
-                        <Image Source="assets/eclipse.jpg" Stretch="UniformToFill" Opacity=".45"/>
-                        <Image Source="assets/icon.ico" Width="95" Height="95"/>
+                        <Ellipse><Ellipse.Fill><RadialGradientBrush>
+                            <GradientStop Color="#B5BABF" Offset="0"/>
+                            <GradientStop Color="#686B71" Offset=".55"/>
+                            <GradientStop Color="#0065686D" Offset="1"/>
+                        </RadialGradientBrush></Ellipse.Fill></Ellipse>
+                        <Image Source="assets/dragon.png" RenderOptions.BitmapScalingMode="HighQuality" Stretch="Uniform" Width="132" Height="132"/>
                     </Grid>
                     <TextBlock Text="DespaiR Engine" FontFamily="Georgia" FontSize="20" HorizontalAlignment="Center"/>
                     <Rectangle Height="1" Width="70" Fill="{StaticResource Accent}" Margin="0,9,0,23"/>

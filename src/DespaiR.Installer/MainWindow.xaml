@@ -39,7 +39,7 @@
             <Image x:Name="Artwork" Stretch="UniformToFill"/>
             <Rectangle><Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#00111111" Offset=".35"/><GradientStop Color="#EB080809" Offset="1"/></LinearGradientBrush></Rectangle.Fill></Rectangle>
             <StackPanel VerticalAlignment="Center" Margin="12,0">
-                <Image Source="assets/icon.ico" Width="144" Height="144" Margin="0,0,0,14"/>
+                <Image Source="assets/dragon.png" RenderOptions.BitmapScalingMode="HighQuality" Stretch="Uniform" Width="232" Height="232" Margin="0,0,0,14"/>
                 <TextBlock Text="DespaiR Engine" FontFamily="Georgia" FontSize="32" TextAlignment="Center" TextWrapping="Wrap"/>
                 <Rectangle Fill="#DF4133" Height="1" Width="92" Margin="0,14"/>
             </StackPanel>

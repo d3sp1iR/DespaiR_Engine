@@ -30,12 +30,38 @@ public readonly record struct MoveEntityCommand(EntityId Entity, Vector2 Delta) 
     public void Execute(Scene scene, TimeSpan elapsed) => scene.Translate(Entity, Delta);
 }
 
+public sealed record SpriteAppearance(string? Image = null, float Rotation = 0, float Scale = 1, bool Hidden = false, bool Locked = false)
+{
+    internal void Validate()
+    {
+        if (!float.IsFinite(Rotation) || !float.IsFinite(Scale) || Scale <= 0 ||
+            (Image is not null && (string.IsNullOrWhiteSpace(Image) || Image.Contains(':') || Image.Contains('\\')
+                || Image.Split('/').Any(part => part is "" or "." or "..") || !Image.EndsWith(".png", StringComparison.OrdinalIgnoreCase))))
+            throw new ArgumentException("Некорректный путь PNG, угол или масштаб.");
+    }
+}
+
 /// <summary>
 /// A small, graphics-independent scene model. Entity IDs are never reused during
 /// the lifetime of a scene, including after an entity is destroyed.
 /// </summary>
 public sealed class Scene
 {
+    private readonly Dictionary<EntityId, SpriteAppearance> appearances = [];
+    public bool Orthogonal { get; set; }
+    public SpriteAppearance Appearance(EntityId entity)
+    {
+        EnsureEntity(entity);
+        return appearances.GetValueOrDefault(entity) ?? new();
+    }
+
+    public void SetAppearance(EntityId entity, SpriteAppearance appearance)
+    {
+        EnsureEntity(entity);
+        appearance.Validate();
+        appearances[entity] = appearance;
+    }
+
     private readonly Dictionary<EntityId, Position> positions = new();
     private readonly Dictionary<EntityId, string> names = new();
     private readonly Queue<ISceneCommand> commands = new();
@@ -52,7 +78,8 @@ public sealed class Scene
     /// <summary>Creates a detached runtime snapshot, including entities, movement and tiles.</summary>
     public Scene Clone()
     {
-        var copy = new Scene { TileMap = TileMap.Clone(), nextEntityId = nextEntityId };
+        var copy = new Scene { Orthogonal = Orthogonal, TileMap = TileMap.Clone(), nextEntityId = nextEntityId };
+        foreach (var item in appearances) copy.appearances.Add(item.Key, item.Value);
         foreach (var (entity, position) in positions) copy.positions.Add(entity, position);
         foreach (var (entity, name) in names) copy.names.Add(entity, name);
         foreach (var (entity, movement) in movements) copy.movements.Add(entity, movement);
@@ -86,6 +113,7 @@ public sealed class Scene
         EnsureEntity(entity);
         var sourceName = GetName(entity);
         var copy = CreateEntity(GetPositionValue(entity));
+        appearances[copy] = Appearance(entity);
         names[copy] = GetUniqueName(sourceName + " Copy", copy);
         return copy;
     }
@@ -129,6 +157,7 @@ public sealed class Scene
 
     public bool DestroyEntity(EntityId entity)
     {
+        appearances.Remove(entity);
         names.Remove(entity);
         return positions.Remove(entity);
     }
