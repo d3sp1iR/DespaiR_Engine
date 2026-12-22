@@ -50,6 +50,7 @@ public sealed class GraphNodeDefinition
     public required string Type { get; init; }
     public required IReadOnlyList<GraphPort> Ports { get; init; }
     public bool IsEvent { get; init; }
+    public bool EveryStep { get; init; }
     public Func<GraphExecutionContext, GraphNode, IReadOnlyDictionary<string, object?>, IReadOnlyDictionary<string, object?>>? Evaluate { get; init; }
 }
 public sealed class GraphNodeRegistry
@@ -140,9 +141,17 @@ public sealed class GraphNodeRegistry
                 if (data.Contains((n.Id, p.Id))) continue;
                 if (!n.Values.TryGetValue(p.Id, out var value) || value == null)
                 { if (p.Required) errors.Add(new("missing-port", $"Укажите значение или подключите вход «{p.Name}».", n.Id, p.Id)); continue; }
-                try { GraphInterpreter.Decode(value, EffectivePort(graph, n, p).Type); }
+                try
+                {
+                    var decoded = GraphInterpreter.Decode(value, EffectivePort(graph, n, p).Type);
+                    if (p.Id is "speed" or "seconds" or "radius" && decoded is double number &&
+                        (!double.IsFinite(number) || number > float.MaxValue || number < 0 || (number == 0 && p.Id != "radius")))
+                        errors.Add(new("bad-value", p.Id == "radius" ? "Радиус не может быть отрицательным." : "Задайте число больше нуля.", n.Id, p.Id));
+                }
                 catch (Exception) { errors.Add(new("bad-value", $"Ожидается {p.Type}.", n.Id, p.Id)); }
             }
+            if (n.Type == "event.interact" && (!float.TryParse(n.Values.GetValueOrDefault("radius")?.ToJsonString() ?? "1.7", CultureInfo.InvariantCulture, out var range) || range <= 0 || !float.IsFinite(range)))
+                errors.Add(new("bad-value", "Укажите положительный радиус взаимодействия.", n.Id, "radius"));
             if (n.Type == "invoke.action" && !data.Contains((n.Id, "action")) && n.Values.TryGetValue("action", out var action)
                 && !actions.ContainsKey(action?.ToString() ?? "")) errors.Add(new("missing-action", "Метод не зарегистрирован.", n.Id, "action"));
             if (n.Type.StartsWith("variable.") && !graph.Variables.ContainsKey(n.Values.GetValueOrDefault("key")?.ToString() ?? ""))
@@ -156,7 +165,7 @@ public sealed class GraphNodeRegistry
         var r = new GraphNodeRegistry();
         static GraphPort I(string id, GraphValueType t, bool required = true) => new(id, id, t, GraphPortDirection.Input, required);
         static GraphPort O(string id, GraphValueType t) => new(id, id, t, GraphPortDirection.Output);
-        foreach (var type in new[] { "event.start", "event.step", "event.ui", "event.named" }) r.Register(new() { Type = type, IsEvent = true, Ports = [O("exec", GraphValueType.Exec)] });
+        foreach (var type in new[] { "event.start", "event.step", "event.ui", "event.named", "event.trigger" }) r.Register(new() { Type = type, IsEvent = true, Ports = [O("exec", GraphValueType.Exec)] });
         r.Register(new() { Type = "constant.bool", Ports = [O("value", GraphValueType.Bool)], Evaluate = (_, n, _) => new Dictionary<string, object?> { ["value"] = Read(n, "value", false) } });
         r.Register(new() { Type = "constant.int", Ports = [O("value", GraphValueType.Int)], Evaluate = (_, n, _) => new Dictionary<string, object?> { ["value"] = Read(n, "value", 0) } });
         r.Register(new() { Type = "constant.float", Ports = [O("value", GraphValueType.Float)], Evaluate = (_, n, _) => new Dictionary<string, object?> { ["value"] = Read(n, "value", 0f) } });
@@ -203,6 +212,24 @@ public sealed class GraphNodeRegistry
             });
         r.Register(new() { Type = "scene.visible", Ports = [I("exec", GraphValueType.Exec), I("visible", GraphValueType.Bool), O("completed", GraphValueType.Exec)] });
         r.Register(new() { Type = "message", Ports = [I("exec", GraphValueType.Exec), I("text", GraphValueType.Any), O("completed", GraphValueType.Exec)] });
+        r.Register(new() { Type = "event.interact", IsEvent = true, Ports = [O("exec", GraphValueType.Exec)] });
+        r.Register(new() { Type = "inventory.give", Ports = [I("exec", GraphValueType.Exec), I("item", GraphValueType.String), O("completed", GraphValueType.Exec)] });
+        r.Register(new()
+        {
+            Type = "inventory.has",
+            Ports = [I("item", GraphValueType.String), O("result", GraphValueType.Bool)],
+            Evaluate = (ctx, _, v) => new Dictionary<string, object?> { ["result"] = ctx.Inventory.Contains((string)v["item"]!) }
+        });
+        var speed = I("speed", GraphValueType.Float);
+        var bounds = I("bounded", GraphValueType.Bool, false);
+        var target = new GraphPort("prey", "Цель", GraphValueType.EntityRef, GraphPortDirection.Input);
+        void Behavior(string type, params GraphPort[] ports) =>
+            r.Register(new() { Type = type, IsEvent = true, EveryStep = true, Ports = ports });
+        Behavior("control.wasd", bounds, speed, O("moving", GraphValueType.Exec));
+        Behavior("control.tap", bounds, speed, O("arrived", GraphValueType.Exec));
+        Behavior("ai.chase", target, speed, I("radius", GraphValueType.Float), O("caught", GraphValueType.Exec));
+        Behavior("game.timer", I("seconds", GraphValueType.Float), O("elapsed", GraphValueType.Exec));
+        r.Register(new() { Type = "game.end", Ports = [I("exec", GraphValueType.Exec), I("text", GraphValueType.String)] });
         return r;
     }
     private static double Num(object? v) => Convert.ToDouble(v, CultureInfo.InvariantCulture);

@@ -7,6 +7,10 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Content Include="../../samples/CatMouse/**/*" Link="CatMouse/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../samples/Outpost/**/*" Link="Outpost/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="../../src/DespaiR.Editor/AsepriteImport.cs" Link="AsepriteImport.cs" />
+    <PackageReference Include="AsepriteDotNet" Version="1.9.1" />
     <EmbeddedResource Include="../../samples/Graph/Branch.drgraph" LogicalName="DespaiR.Branch" />
     <ProjectReference Include="../../src/DespaiR.Core/DespaiR.Core.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />

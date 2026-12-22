@@ -45,6 +45,15 @@ internal sealed partial class EditorGame
     private V addPoint;
     private static readonly Dictionary<string, (string Title, string Group, string Help)> Catalog = new()
     {
+        ["control.wasd"] = ("Движение WASD", "Управление", "Работает сразу. WASD или стрелки двигают владельца по экрану. Скорость в клетках в секунду. Выход активен при движении."),
+        ["control.tap"] = ("Идти к точке", "Управление", "Tap-to-move. Щёлкните по полю левой или правой кнопкой. Новый щелчок меняет цель, WASD отменяет маршрут. Выход срабатывает при прибытии."),
+        ["ai.chase"] = ("Преследование", "Управление", "Выберите цель ниже. Владелец сам идёт за ней. Выход «Поймал» срабатывает при входе в радиус поимки."),
+        ["event.trigger"] = ("Вход в триггер", "События", "Один раз при входе в зону. Оба объекта должны иметь коллайдеры, один из них в режиме триггера."),
+        ["event.interact"] = ("Взаимодействие E", "Управление", "Назначьте этот граф предмету или NPC. Когда игрок с WASD или движением к точке рядом, клавиша E активирует ближайший объект."),
+        ["inventory.give"] = ("Дать предмет", "Инвентарь", "Добавляет предмет в общий инвентарь раунда. Повторное получение не создаёт дубликат."),
+        ["inventory.has"] = ("Есть предмет", "Инвентарь", "Подключите итог ко входу «Условие», чтобы проверить наличие предмета."),
+        ["game.timer"] = ("Таймер", "Раунд", "Отсчёт начинается при запуске. Соедините «Время» с концом раунда или другим действием."),
+        ["game.end"] = ("Конец раунда", "Раунд", "Останавливает раунд и показывает результат. Нажмите R для новой попытки."),
         ["event.start"] = ("При запуске", "События", "Один раз при старте игры."),
         ["event.ui"] = ("Кнопка «Действие»", "События", "Нажмите «Действие» во вкладке игры."),
         ["event.step"] = ("Каждый шаг", "События", "Срабатывает на каждом шаге симуляции, 60 раз в секунду."),
@@ -81,6 +90,16 @@ internal sealed partial class EditorGame
         "completed" => "Далее",
         "true" => "Да",
         "false" => "Нет",
+        "item" => "Предмет",
+        "speed" => "Скорость",
+        "bounded" => "В пределах карты",
+        "prey" => "Цель",
+        "radius" => "Радиус",
+        "moving" => "Движется",
+        "arrived" => "Прибыл",
+        "caught" => "Поймал",
+        "seconds" => "Секунды",
+        "elapsed" => "Время",
         "target" => "Объект",
         "condition" => "Условие",
         "action" => "Метод",
@@ -113,7 +132,7 @@ internal sealed partial class EditorGame
     {
         active?.Commit();
         active = tab;
-        if (selected == null && scene.EntityIds.FirstOrDefault(id => scene.GraphPath(id) == CurrentGraph) is { IsValid: true } owner)
+        if ((selected == null || scene.GraphPath(selected.Value) != CurrentGraph) && scene.EntityIds.FirstOrDefault(id => scene.GraphPath(id) == CurrentGraph) is { IsValid: true } owner)
             Select(owner);
         gameView = false;
         graphPanel = true;
@@ -215,6 +234,22 @@ internal sealed partial class EditorGame
                     GraphValueType.Bool => JsonValue.Create(true),
                     _ => JsonValue.Create(p.Id == "action" ? "demo.click" : "Привет!")
                 };
+        if (key is "control.wasd" or "control.tap" or "ai.chase")
+        {
+            values["speed"] = key == "ai.chase" ? 3f : 5f;
+            if (key == "ai.chase")
+            {
+                values["radius"] = .85f;
+                values.Remove("prey");
+                var candidates = scene.EntityIds.Where(id => id != selected).ToArray();
+                if (candidates.Length == 1) values["prey"] = candidates[0].ToString();
+            }
+            else values["bounded"] = false;
+        }
+        if (key == "event.interact") { values["radius"] = 1.7f; values["prompt"] = "Взаимодействовать"; }
+        if (key.StartsWith("inventory.")) values["item"] = "Ключ";
+        if (key == "game.timer") values["seconds"] = 20f;
+        if (key == "game.end") values["text"] = "Раунд завершён";
         if (key.StartsWith("constant."))
             values["value"] = key switch
             {
@@ -263,7 +298,7 @@ internal sealed partial class EditorGame
             {
                 var file = Path.GetFullPath(path, Root);
                 return tabs.TryGetValue(file, out var tab) ? tab.Document : GraphSerializer.Load(file);
-            }, text => console = gameMessage = text);
+            }, text => console = gameMessage = text, PlayStep);
             playingGraphs.Executed += (id, result) =>
             {
                 if (copy.GraphPath(id) == CurrentGraph) graphRun = result;

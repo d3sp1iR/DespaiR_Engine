@@ -23,9 +23,12 @@ internal sealed class RuntimeGame : Game
     private MouseState previousMouse;
     private KeyboardState previousKeyboard;
     private (int X, int Y)? hovered;
-    public RuntimeGame()
+    private readonly bool project;
+    private readonly Dictionary<string, Texture2D> images = [];
+    public RuntimeGame(string? scenePath = null)
     {
-        runtimeScene = new RuntimeScene(Path.Combine(AppContext.BaseDirectory, "Scenes", "start.scene.json"));
+        project = scenePath != null;
+        runtimeScene = new RuntimeScene(scenePath ?? Path.Combine(AppContext.BaseDirectory, "Scenes", "start.scene.json"), project ? TimeSpan.FromSeconds(1d / 60) : null);
         graphics = new GraphicsDeviceManager(this) { PreferredBackBufferWidth = 1280, PreferredBackBufferHeight = 720 };
         IsFixedTimeStep = false;
         IsMouseVisible = true;
@@ -38,6 +41,13 @@ internal sealed class RuntimeGame : Game
         base.Initialize();
         viewportSize = new NumVector2(GraphicsDevice.Viewport.Width, GraphicsDevice.Viewport.Height);
         camera = new Camera(viewportSize, ViewCenter());
+        if (project)
+        {
+            var center = new NumVector2((Scene.TileMap.Width - 1) / 2f, (Scene.TileMap.Height - 1) / 2f);
+            var extent = Scene.Orthogonal ? new NumVector2((Scene.TileMap.Width + 2) * 32, (Scene.TileMap.Height + 2) * 32) : new NumVector2(32, 16) * (Scene.TileMap.Width + Scene.TileMap.Height + 2);
+            camera.Zoom = Math.Min(viewportSize.X / extent.X, viewportSize.Y / extent.Y);
+            camera.Position = viewportSize / 2 - Project(center) * camera.Zoom;
+        }
         hero = runtimeScene.Hero;
         previousMouse = Mouse.GetState();
         previousKeyboard = Keyboard.GetState();
@@ -81,14 +91,23 @@ internal sealed class RuntimeGame : Game
         var mouse = Mouse.GetState();
         var mousePosition = new NumVector2(mouse.X, mouse.Y);
         hovered = grid.ScreenToGrid(mousePosition, camera);
-        if (IsActive && mouse.LeftButton == ButtonState.Pressed && previousMouse.LeftButton == ButtonState.Released && hovered is { } cell)
+        if (project && IsActive && !Clock.IsPaused)
+        {
+            var tap = mouse.LeftButton == ButtonState.Pressed && previousMouse.LeftButton == ButtonState.Released ||
+                mouse.RightButton == ButtonState.Pressed && previousMouse.RightButton == ButtonState.Released;
+            var p = camera.ScreenToWorld(mousePosition);
+            runtimeScene.Graphs.SetInput(new(PlayInput.Direction(keyboard), tap ? (Scene.Orthogonal ? p / 32 : grid.Projection.Unproject(p)) : null, Pressed(keyboard, Keys.E), keyboard.IsKeyDown(Keys.LeftShift) || keyboard.IsKeyDown(Keys.RightShift)));
+        }
+        if (!project && IsActive && mouse.LeftButton == ButtonState.Pressed && previousMouse.LeftButton == ButtonState.Released && hovered is { } cell)
         {
             var target = new NumVector2(cell.X, cell.Y);
             runtimeScene.SetDestination(cell.X, cell.Y);
         }
 
-        runtimeScene.Update(gameTime.ElapsedGameTime);
-        if (runtimeScene.Message != "") Window.Title = runtimeScene.Message;
+        if (IsActive) runtimeScene.Update(gameTime.ElapsedGameTime);
+        var graphs = runtimeScene.Graphs;
+        if (project) Window.Title = "DespaiR   /   " + (graphs.RoundResult is { } result ? result + "    R  Заново" : (graphs.SecondsLeft is { } t ? $"{t:0.0} с    " : "") + (graphs.Nearby is { } focus ? "E   " + focus.Prompt + "    " : "") + runtimeScene.Message);
+        else if (runtimeScene.Message != "") Window.Title = runtimeScene.Message;
         previousMouse = mouse;
         previousKeyboard = keyboard;
         base.Update(gameTime);
@@ -98,6 +117,13 @@ internal sealed class RuntimeGame : Game
     {
         GraphicsDevice.Clear(new Color(25, 29, 36));
         spriteBatch.Begin(samplerState: SamplerState.PointClamp);
+        if (project)
+        {
+            DrawProject();
+            spriteBatch.End();
+            base.Draw(gameTime);
+            return;
+        }
         for (var y = 0; y < grid.Rows; y++)
             for (var x = 0; x < grid.Columns; x++)
                 DrawTile(x, y, hovered == (x, y) ? new Color(95, 220, 220) : new Color(104, 119, 137));
@@ -108,6 +134,37 @@ internal sealed class RuntimeGame : Game
         spriteBatch.Draw(pixel, new Microsoft.Xna.Framework.Vector2(heroScreen.X - 12, heroScreen.Y - 22), null, new Color(235, 85, 85), 0, Microsoft.Xna.Framework.Vector2.Zero, new Microsoft.Xna.Framework.Vector2(24, 30), SpriteEffects.None, 0);
         spriteBatch.End();
         base.Draw(gameTime);
+    }
+
+    private NumVector2 Project(NumVector2 p) => Scene.Orthogonal ? p * 32 : grid.Projection.Project(p);
+    private void DrawProject()
+    {
+        foreach (var (x, y, tile) in Scene.TileMap.Enumerate())
+        {
+            if (!Scene.Orthogonal) { DrawTile(x, y, new Color(104, 119, 137)); continue; }
+            var p = camera.WorldToScreen(Project(new(x - .5f, y - .5f)));
+            var size = (int)Math.Ceiling(32 * camera.Zoom);
+            spriteBatch.Draw(pixel, new Rectangle((int)p.X, (int)p.Y, size, size), (x + y) % 2 == 0 ? new Color(69, 114, 90) : new Color(80, 125, 96));
+        }
+        foreach (var id in Scene.EntityIds.OrderBy(i => Scene.Appearance(i).Layer).ThenBy(i => Project(Scene.GetPositionValue(i)).Y))
+        {
+            var style = Scene.Appearance(id);
+            if (style.Hidden) continue;
+            var (path, flip) = runtimeScene.Graphs.Animator.Frame(id, style);
+            var texture = pixel;
+            if (path != null && File.Exists(Path.Combine(runtimeScene.Root, path)))
+            {
+                if (!images.TryGetValue(path, out texture))
+                {
+                    using var stream = File.OpenRead(Path.Combine(runtimeScene.Root, path));
+                    texture = images[path] = Texture2D.FromStream(GraphicsDevice, stream);
+                }
+            }
+            var p = camera.WorldToScreen(Project(Scene.GetPositionValue(id)));
+            spriteBatch.Draw(texture, new Microsoft.Xna.Framework.Vector2(p.X, p.Y), null, Color.White, MathHelper.ToRadians(style.Rotation),
+                new Microsoft.Xna.Framework.Vector2(texture.Width / 2f, texture.Height / 2f), style.Scale * camera.Zoom * (texture == pixel ? 24 : 1),
+                flip ? SpriteEffects.FlipHorizontally : SpriteEffects.None, 0);
+        }
     }
 
     private bool Pressed(KeyboardState current, Keys key) => current.IsKeyDown(key) && previousKeyboard.IsKeyUp(key);
@@ -127,6 +184,7 @@ internal sealed class RuntimeGame : Game
 
     protected override void UnloadContent()
     {
+        foreach (var texture in images.Values) texture.Dispose();
         spriteBatch?.Dispose();
         pixel?.Dispose();
         base.UnloadContent();

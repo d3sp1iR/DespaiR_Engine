@@ -40,7 +40,7 @@ internal sealed partial class EditorGame
         if (cache.TryGetValue(relative, out var existing)) return existing;
         try
         {
-            using var stream = File.OpenRead(Path.Combine(Root, relative));
+            using var stream = File.OpenRead(relative.StartsWith("@factory/") ? Path.Combine(Factory, Path.GetFileName(relative)) : Path.Combine(Root, relative));
             var texture = Texture2D.FromStream(GraphicsDevice, stream);
             return cache[relative] = new(ui.Register(texture), new(texture.Width, texture.Height));
         }
@@ -49,7 +49,8 @@ internal sealed partial class EditorGame
 
     private void Import(string path, V location, EntityId? target)
     {
-        if (!IsPng(path)) throw new InvalidDataException(T("Выберите PNG", "Choose a PNG"));
+        if (!CanImport(path)) throw new InvalidDataException("Выберите PNG, .ase или .aseprite");
+        if (!IsPng(path)) { ImportAnimation(path, location, target); return; }
         var dir = Path.Combine(Root, "Assets");
         Directory.CreateDirectory(dir);
         var dest = Path.Combine(dir, Path.GetFileName(path));
@@ -62,7 +63,7 @@ internal sealed partial class EditorGame
         if (cache.GetValueOrDefault(relative) == null) cache.Remove(relative);
         if (Texture(relative) == null) throw new InvalidDataException(console);
         if (!assets.Contains(relative)) assets.Add(relative);
-        if (target is { } id) history.SetAppearance(id, scene.Appearance(id) with { Image = relative, Scale = FitScale(relative) });
+        if (target is { } id) history.SetAppearance(id, scene.Appearance(id) with { Image = relative, Scale = FitScale(relative), Animation = ReadAnimation(relative) });
         else CreateAt(location, relative);
         OpenDock(Dock.Resources);
         console = relative;
@@ -70,7 +71,7 @@ internal sealed partial class EditorGame
 
     private void DrawAssets()
     {
-        if (ActionButton(T("+ Импорт PNG", "+ Import PNG"))) PathDialog(FileAction.Import);
+        if (ActionButton(T("+ PNG / Aseprite", "+ PNG / Aseprite"))) PathDialog(FileAction.Import);
         ImGui.SameLine();
         if (ActionButton(T("Обновить", "Refresh"))) ScanAssets();
         ImGui.SameLine();
@@ -103,7 +104,7 @@ internal sealed partial class EditorGame
 
     private void CopyLooseAssets(string newFolder)
     {
-        foreach (var path in scene.EntityIds.Select(id => scene.Appearance(id).Image).Concat(scene.EntityIds.Select(scene.GraphPath)).OfType<string>().Distinct())
+        foreach (var path in scene.EntityIds.Select(id => scene.Appearance(id).Image).Concat(scene.EntityIds.SelectMany(id => scene.Appearance(id).Animation?.Frames ?? [])).Concat(scene.EntityIds.Select(scene.GraphPath)).OfType<string>().Distinct())
         {
             var src = Path.Combine(Root, path);
             if (tabs.ContainsKey(src)) continue;
@@ -139,7 +140,7 @@ internal sealed partial class EditorGame
         {
             var next = Directory.EnumerateFileSystemEntries(dir).Where(f => Directory.Exists(f) || (fileAction switch
             {
-                FileAction.Import => IsPng(f),
+                FileAction.Import => CanImport(f),
                 FileAction.Graph => f.EndsWith(".drgraph", StringComparison.OrdinalIgnoreCase),
                 _ => f.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
             })).OrderByDescending(Directory.Exists).ThenBy(f => f).ToArray();

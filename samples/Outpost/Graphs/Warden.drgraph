@@ -1,0 +1,48 @@
+{
+  "Version": 1,
+  "Id": "outpost-Warden",
+  "Nodes": [
+    {
+      "Id": "use",
+      "Type": "event.interact",
+      "X": 0,
+      "Y": 0,
+      "Values": {
+        "prompt": "Поговорить",
+        "radius": 1.85
+      }
+    },
+    {
+      "Id": "quest",
+      "Type": "inventory.give",
+      "X": 265,
+      "Y": 0,
+      "Values": {
+        "item": "Поручение"
+      }
+    },
+    {
+      "Id": "hint",
+      "Type": "message",
+      "X": 530,
+      "Y": 0,
+      "Values": {
+        "text": "Смотритель   /   Найди ключ на северо-востоке. Сундук стоит на юго-востоке."
+      }
+    }
+  ],
+  "Connections": [
+    {
+      "FromNode": "use",
+      "FromPort": "exec",
+      "ToNode": "quest",
+      "ToPort": "exec"
+    },
+    {
+      "FromNode": "quest",
+      "FromPort": "completed",
+      "ToNode": "hint",
+      "ToPort": "exec"
+    }
+  ]
+}

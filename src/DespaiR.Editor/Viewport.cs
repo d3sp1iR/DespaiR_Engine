@@ -1,3 +1,4 @@
+using DespaiR.Graphics2D;
 using DespaiR.Core;
 using ImGuiNET;
 using Microsoft.Xna.Framework.Input;
@@ -110,7 +111,7 @@ internal sealed partial class EditorGame
         var id = history.CreateEntity(cell);
         string name = image is null ? T("Объект", "Object") : Path.GetFileNameWithoutExtension(image);
         history.RenameEntity(id, scene.GetUniqueName(string.IsNullOrWhiteSpace(name) ? "Sprite" : name, id));
-        if (image is not null) history.SetAppearance(id, new(image, Scale: FitScale(image)));
+        if (image is not null) history.SetAppearance(id, new(image, Scale: FitScale(image), Animation: ReadAnimation(image)));
         history.GroupSince(start);
         Select(id);
     }
@@ -249,9 +250,25 @@ internal sealed partial class EditorGame
         if (!down && assetDrag is { } asset)
         {
             assetDrag = null;
-            if (InScene(pointer) && !gameView && !graphPanel) CreateAt(pointer, asset);
+            if (InScene(pointer) && !gameView && !graphPanel)
+            {
+                if (asset.StartsWith("@factory/")) AddPreset(asset[9..], pointer);
+                else CreateAt(pointer, asset);
+            }
         }
-        if (gameView && isPlaying) gameUi.HandlePointer(pointer - viewMin, down, inside && click);
+        if (gameView && isPlaying && playingGraphs != null)
+        {
+            if (AcceptGameInput && Press(Keys.R) && !io.KeyCtrl) { RestartPlay(); return; }
+            var local = pointer - viewMin;
+            bool onUi = playingGraphs.HasButton && gameUi.Canvas.HitTest(local) is not Canvas and not null;
+            if (AcceptGameInput && simulationClock?.IsPaused == false && playingGraphs.RoundResult == null)
+            {
+                if (playingGraphs.HasButton) gameUi.HandlePointer(local, down, inside && click);
+                bool right = mouse.RightButton == ButtonState.Pressed && prev.RightButton == ButtonState.Released;
+                var direction = io.KeyCtrl || io.KeyAlt ? V.Zero : PlayInput.Direction(keys);
+                playingGraphs.SetInput(new(direction, inside && !onUi && (click || right) ? Cell(pointer) : null, Press(Keys.E), io.KeyShift));
+            }
+        }
         if (graphPanel || gameView || isPlaying) { CancelGesture(); return; }
         if (inside && !io.WantCaptureMouse)
         {
@@ -337,7 +354,7 @@ internal sealed partial class EditorGame
     }
 
     private IEnumerable<EntityId> DrawOrder() => scene.EntityIds.Where(id => !scene.Appearance(id).Hidden)
-        .OrderBy(id => Project(scene.GetPositionValue(id)).Y).ThenBy(id => id);
+        .OrderBy(id => scene.Appearance(id).Layer).ThenBy(id => Project(scene.GetPositionValue(id)).Y).ThenBy(id => id);
     private static V Turn(V v, float angle) => V.Transform(v, System.Numerics.Matrix3x2.CreateRotation(angle * MathF.PI / 180));
     private V Size(SpriteAppearance a) => (Texture(a.Image)?.Size ?? new V(30)) * a.Scale * camera.Zoom;
     private bool Hit(EntityId id)
@@ -396,13 +413,16 @@ internal sealed partial class EditorGame
             var size = Size(style);
             var x = Turn(new(size.X / 2, 0), style.Rotation);
             var y = Turn(new(0, size.Y / 2), style.Rotation);
-            if (Texture(style.Image) is { } texture) d.AddImageQuad(texture.Id, p - x - y, p + x - y, p + x + y, p - x + y);
+            var (image, flip) = playingGraphs?.Animator.Frame(id, style) ?? (style.Image, false);
+            if (flip) x = -x;
+            if (Texture(image) is { } texture) d.AddImageQuad(texture.Id, p - x - y, p + x - y, p + x + y, p - x + y);
             else
             {
                 d.AddQuadFilled(p - y, p + x, p + y, p - x, Ink(style.Image is null ? 0x789BBC : 0xEA468A));
                 d.AddQuad(p - y, p + x, p + y, p - x, Ink(Light));
                 d.AddCircleFilled(p, 3, Ink(Field));
             }
+            if (!gameView && style.Collider is { Enabled: true } collider && (showColliders || selection.Contains(id))) DrawCollider(d, cell, collider);
             if (!gameView && selection.Contains(id))
             {
                 d.AddQuad(p - x - y, p + x - y, p + x + y, p - x + y, Ink(Accent), 2);

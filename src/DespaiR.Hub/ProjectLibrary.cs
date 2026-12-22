@@ -17,7 +17,9 @@ public sealed record HubProject(string Path, string Name, string? EngineVersion,
     }
 }
 
-public sealed class ProjectLibrary(string? profileDirectory = null)
+public enum ProjectTemplate { Empty, Branch, CatMouse, Outpost }
+
+public sealed partial class ProjectLibrary(string? profileDirectory = null)
 {
     internal static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
     internal static string Profile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DespaiR Hub");
@@ -43,7 +45,7 @@ public sealed class ProjectLibrary(string? profileDirectory = null)
         return project;
     }
 
-    public HubProject Create(string folder, string name, string engineVersion, bool isometric, string? image, bool example = false)
+    public HubProject Create(string folder, string name, string engineVersion, bool isometric, string? image, ProjectTemplate template = ProjectTemplate.Empty)
     {
         var destination = Path.GetFullPath(folder);
         if (!IsEmptyOrMissing(destination)) throw new IOException("Папка проекта уже занята.");
@@ -55,18 +57,27 @@ public sealed class ProjectLibrary(string? profileDirectory = null)
             Directory.CreateDirectory(Path.Combine(stage, "Scenes"));
             const string scene = "Scenes/start.scene.json";
             var entities = new JsonArray();
-            if (example)
+            void Extract(string resource, string path)
+            {
+                var file = Path.Combine(stage, path);
+                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                using var input = typeof(ProjectLibrary).Assembly.GetManifestResourceStream(resource) ?? throw new InvalidDataException(resource);
+                using var output = File.Create(file);
+                input.CopyTo(output);
+            }
+            if (template is ProjectTemplate.CatMouse or ProjectTemplate.Outpost)
+            {
+                if (!Version.TryParse(engineVersion, out var selected) || selected < new Version(0, 1, 13))
+                    throw new InvalidDataException("Для этого шаблона выберите движок 0.1.13 или новее.");
+                var prefix = template + "/";
+                foreach (var resource in typeof(ProjectLibrary).Assembly.GetManifestResourceNames().Where(r => r.StartsWith(prefix, StringComparison.Ordinal)))
+                    Extract(resource, resource[prefix.Length..].Replace('\\', '/'));
+                if (!File.Exists(Path.Combine(stage, scene))) throw new IOException("В шаблоне нет стартовой сцены.");
+            }
+            else if (template == ProjectTemplate.Branch)
             {
                 if (!Version.TryParse(engineVersion, out var version) || version < new Version(0, 1, 12))
                     throw new InvalidDataException("Для примера DespaiR Graph установите и выберите движок 0.1.12 или новее.");
-                void Extract(string resource, string path)
-                {
-                    var file = Path.Combine(stage, path);
-                    Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-                    using var input = typeof(ProjectLibrary).Assembly.GetManifestResourceStream(resource) ?? throw new InvalidDataException(resource);
-                    using var output = File.Create(file);
-                    input.CopyTo(output);
-                }
                 Extract("DespaiR.Branch", "Graphs/Branch.drgraph");
                 Extract("DespaiR.DemoSprite", "Assets/Dragon.png");
                 entities.Add(JsonSerializer.SerializeToNode(new
@@ -78,7 +89,7 @@ public sealed class ProjectLibrary(string? profileDirectory = null)
                     appearance = new { image = "Assets/Dragon.png", scale = .13f }
                 }));
             }
-            File.WriteAllText(Path.Combine(stage, scene), JsonSerializer.Serialize(new { format = "despair.scene", version = 1, orthogonal = !isometric, entities }));
+            if (template is ProjectTemplate.Empty or ProjectTemplate.Branch) File.WriteAllText(Path.Combine(stage, scene), JsonSerializer.Serialize(new { format = "despair.scene", version = 1, orthogonal = !isometric, entities }));
             var document = JsonSerializer.SerializeToNode(new { format = "despair.project", version = 1, name, engineVersion, startScene = scene })!.AsObject();
             if (image is not null) document["cover"] = CopyCover(stage, image);
             File.WriteAllText(Path.Combine(stage, "project.json"), document.ToJsonString(JsonOptions));
@@ -129,7 +140,7 @@ public sealed class ProjectLibrary(string? profileDirectory = null)
         return Add(project.Path);
     }
 
-    public HubProject CopyForVersion(HubProject project, string destination, string engineVersion)
+    public HubProject CopyForVersion(HubProject project, string destination, string engineVersion, string? name = null)
     {
         if (File.Exists(destination) || Directory.Exists(destination))
             throw new IOException("Папка копии уже существует.");
@@ -143,6 +154,7 @@ public sealed class ProjectLibrary(string? profileDirectory = null)
         foreach (var key in metadata.Select(field => field.Key).Where(key => key.Equals("engineVersion", StringComparison.OrdinalIgnoreCase)).ToArray())
             metadata.Remove(key);
         metadata["engineVersion"] = engineVersion;
+        if (name != null) metadata["name"] = name;
         var parent = Path.GetDirectoryName(destination)!;
         Directory.CreateDirectory(parent);
         var stage = Path.Combine(parent, ".despair-copy-" + Guid.NewGuid().ToString("N"));
@@ -244,6 +256,7 @@ public sealed class ProjectLibrary(string? profileDirectory = null)
 
 public sealed record HubSettings(List<HubProject> Projects)
 {
+    public List<RemovedProject> Trash { get; init; } = [];
     public bool Tiles { get; set; }
     public bool SortByName { get; set; }
     public string? DefaultVersion { get; set; }

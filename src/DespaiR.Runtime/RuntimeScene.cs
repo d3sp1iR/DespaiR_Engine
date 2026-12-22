@@ -11,16 +11,17 @@ public sealed class RuntimeScene
     private Scene scene;
     private EntityId hero;
     private SimulationClock clock;
-    private SceneGraphs? graphs;
+    public SceneGraphs Graphs { get; private set; } = null!;
+    public string Root { get; private set; } = "";
     public string Message { get; private set; } = "";
-    public void TriggerButton() => graphs?.Send("event.ui");
+    public void TriggerButton() => Graphs.Send("event.ui");
     private void AttachGraphs()
     {
         var folder = Path.GetDirectoryName(scenePath)!;
-        var root = Path.GetFileName(folder).Equals("Scenes", StringComparison.OrdinalIgnoreCase) ? Path.GetDirectoryName(folder)! : folder;
+        Root = Path.GetFileName(folder).Equals("Scenes", StringComparison.OrdinalIgnoreCase) ? Path.GetDirectoryName(folder)! : folder;
         Message = "";
-        graphs = new SceneGraphs(scene, GraphNodeRegistry.CreateDefault(), file => GraphSerializer.Load(Path.Combine(root, file)), text => Message = text);
-        clock.BeforeStep += graphs.Step;
+        Graphs = new SceneGraphs(scene, GraphNodeRegistry.CreateDefault(), file => GraphSerializer.Load(Path.Combine(Root, file)), text => Message = text, fixedStep);
+        clock.BeforeStep += Graphs.Step;
     }
     private (int X, int Y)? destination;
 
@@ -49,7 +50,7 @@ public sealed class RuntimeScene
         scene.MoveTowards(hero, new Vector2(x, y), 5f);
     }
 
-    public void Update(TimeSpan elapsed) => clock.Advance(elapsed, scene);
+    public void Update(TimeSpan elapsed) { if (Graphs.RoundResult == null) clock.Advance(elapsed, scene); }
 
     public void Reset()
     {

@@ -10,7 +10,9 @@
     <AssemblyName>DespaiR.Hub</AssemblyName>
     <RootNamespace>DespaiR.Hub</RootNamespace>
   </PropertyGroup>
+  <Import Project="../../src/DespaiR.Hub/ProjectTemplates.props" />
   <ItemGroup>
+    <Compile Include="../../src/Shared/ProjectLock.cs" Link="ProjectLock.cs" />
     <EmbeddedResource Include="../../samples/Graph/Branch.drgraph" LogicalName="DespaiR.Branch" />
     <Resource Include="assets/icon.ico" />
     <Resource Include="../../design_resources/eclipse.jpg" Link="assets/eclipse.jpg" />

@@ -8,12 +8,14 @@ namespace DespaiR.Core;
 public sealed class GraphExecutionContext
 {
     public Dictionary<string, object?> Variables { get; } = new(StringComparer.Ordinal);
+    public HashSet<string> Inventory { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     public Queue<string> Events { get; } = new();
     public int Operations { get; internal set; }
     public int StepLimit { get; init; } = 1000;
     public object? Owner { get; init; }
     public Scene? Scene { get; init; }
     public Action<string>? Message { get; init; }
+    internal GraphGameplay Gameplay { get; } = new();
     public bool Halted { get; internal set; }
 }
 
@@ -77,7 +79,7 @@ public sealed class GraphInstance
         foreach (var node in graph.Nodes.OrderBy(n => n.Id))
         {
             if (!registry.TryGet(node.Type, out var def) || !def.IsEvent) continue;
-            var key = node.Type == "event.named" ? "event.named:" + node.Values.GetValueOrDefault("name") : node.Type;
+            var key = def.EveryStep ? "event.step" : node.Type == "event.named" ? "event.named:" + node.Values.GetValueOrDefault("name") : node.Type;
             if (!handlers.TryGetValue(key, out var list)) handlers[key] = list = [];
             list.Add(node);
         }
@@ -131,10 +133,19 @@ public sealed class GraphInstance
     {
         switch (node.Type)
         {
+            case "control.wasd":
+            case "control.tap":
+            case "ai.chase":
+            case "game.timer":
+            case "game.end":
+                return ctx.Gameplay.Execute(ctx, node, input);
             case "branch": return (bool)input["condition"]! ? "true" : "false";
             case "invoke.action":
                 if (!registry.TryAction((string)input["action"]!, out var action)) throw new InvalidOperationException("Метод не зарегистрирован.");
                 results[(node.Id, "result")] = action(input);
+                break;
+            case "inventory.give":
+                ctx.Inventory.Add((string)input["item"]!);
                 break;
             case "variable.set": ctx.Variables[node.Values["key"]!.ToString()] = input["value"]; break;
             case "message": ctx.Message?.Invoke(input["text"]?.ToString() ?? ""); break;
@@ -150,7 +161,7 @@ public sealed class GraphInstance
                     var position = new Vector2(Convert.ToSingle(input["x"]), Convert.ToSingle(input["y"]));
                     if (node.Type == "scene.move") position += scene.GetPositionValue(id);
                     if (!float.IsFinite(position.X) || !float.IsFinite(position.Y)) throw new InvalidDataException("Недопустимые координаты.");
-                    scene.SetPosition(id, position);
+                    if (node.Type == "scene.move") scene.MoveWithCollisions(id, position); else scene.SetPosition(id, position);
                 }
                 break;
             default: return "exec";
@@ -164,11 +175,12 @@ public sealed class GraphInstance
         var errors = new List<GraphDiagnostic>();
         var output = new Dictionary<string, object?>();
         var trace = new List<string>();
-        while (!ctx.Halted && ctx.Events.TryDequeue(out var key))
+        while (ctx.Gameplay.Result == null && !ctx.Halted && ctx.Events.TryDequeue(out var key))
         {
             if (!handlers.TryGetValue(key, out var starts)) continue;
             foreach (var start in starts)
             {
+                if (ctx.Gameplay.Result != null) break;
                 results.Clear();
                 try
                 {
@@ -205,16 +217,60 @@ public sealed class SceneGraphs
     private readonly Scene scene;
     private readonly Dictionary<EntityId, GraphInstance> instances = [];
     public event Action<EntityId, GraphRunResult>? Executed;
-    public SceneGraphs(Scene scene, GraphNodeRegistry registry, Func<string, GraphDocument> load, Action<string> message)
+    private GraphInput input;
+    private readonly List<EntityId> players = [];
+    private readonly List<EntityId> sensors = [];
+    private HashSet<(EntityId, EntityId)> contacts = [];
+    public SpriteAnimator Animator { get; } = new();
+    private readonly double delta;
+    private readonly List<(EntityId Owner, float Radius, string Prompt)> interactions = [];
+    private readonly HashSet<string> inventory = new(StringComparer.OrdinalIgnoreCase);
+    public IReadOnlyCollection<string> Inventory => inventory;
+    public bool HasInteractions => interactions.Count > 0;
+    public (EntityId Owner, string Prompt)? Nearby { get; private set; }
+    public bool HasButton { get; }
+    public bool HasKeyboard { get; }
+    public bool HasTap { get; }
+    public string? RoundResult { get; private set; }
+    public double? SecondsLeft { get; private set; }
+    public IEnumerable<Vector2> Destinations => instances.Values.SelectMany(i => i.Context.Gameplay.Destinations);
+    public void SetInput(GraphInput next)
+    {
+        // Several render frames may precede one simulation tick.
+        input = next with { Click = next.Click ?? input.Click, Interact = input.Interact || next.Interact };
+    }
+    public SceneGraphs(Scene scene, GraphNodeRegistry registry, Func<string, GraphDocument> load, Action<string> message, TimeSpan? fixedStep = null)
     {
         this.scene = scene;
+        delta = fixedStep?.TotalSeconds ?? 1d / 60;
+        Animator.Tick(scene, 0);
         foreach (var id in scene.EntityIds)
         {
             if (scene.GraphPath(id) is not { } path) continue;
             var doc = load(path);
             var report = doc.Validate(registry);
             if (!report.IsValid) throw new InvalidDataException($"{path}: {report.Diagnostics[0].Message}");
-            instances.Add(id, new(doc, registry, new() { Owner = id, Scene = scene, Message = message }));
+            instances.Add(id, new(doc, registry, new() { Owner = id, Scene = scene, Message = message, Inventory = inventory }));
+            if (doc.Nodes.Any(n => n.Type is "control.wasd" or "control.tap")) players.Add(id);
+            if (doc.Nodes.FirstOrDefault(n => n.Type == "event.interact") is { } interaction)
+            {
+                var radius = interaction.Values.GetValueOrDefault("radius")?.Deserialize<float>() ?? 1.7f;
+                interactions.Add((id, radius, interaction.Values.GetValueOrDefault("prompt")?.ToString() ?? scene.GetName(id)));
+            }
+            if (doc.Nodes.Any(n => n.Type == "event.trigger")) sensors.Add(id);
+            HasButton |= doc.Nodes.Any(n => n.Type == "event.ui");
+            HasKeyboard |= doc.Nodes.Any(n => n.Type == "control.wasd");
+            HasTap |= doc.Nodes.Any(n => n.Type == "control.tap");
+            var gameplay = instances[id].Context.Gameplay;
+            gameplay.HasKeyboard = doc.Nodes.Any(n => n.Type == "control.wasd");
+            gameplay.Delta = delta;
+            foreach (var node in doc.Nodes.Where(n => n.Type == "ai.chase"))
+            {
+                if (doc.Connections.Any(c => c.ToNode == node.Id && c.ToPort == "prey")) continue;
+                var target = (EntityId)GraphInterpreter.Decode(node.Values["prey"]!, GraphValueType.EntityRef)!;
+                if (!scene.Exists(target) || target == id)
+                    throw new InvalidDataException($"{scene.GetName(id)} · Преследование. Выберите другой объект в поле «Цель».");
+            }
             instances[id].Send("event.start");
         }
     }
@@ -223,14 +279,62 @@ public sealed class SceneGraphs
         foreach (var (id, instance) in instances)
             if (target == null || id == target) instance.Send(key);
     }
+    private void FindInteraction()
+    {
+        Nearby = null;
+        float nearest = float.PositiveInfinity;
+        foreach (var option in interactions)
+        {
+            if (!scene.TryGetPosition(option.Owner, out var target) || scene.Appearance(option.Owner).Hidden) continue;
+            foreach (var player in players)
+            {
+                if (player == option.Owner || !scene.TryGetPosition(player, out var position)) continue;
+                float distance = Vector2.Distance(position.Value, target.Value);
+                if (distance > option.Radius || distance >= nearest) continue;
+                nearest = distance;
+                Nearby = (option.Owner, option.Prompt);
+            }
+        }
+    }
+
     public void Step()
     {
+        if (RoundResult != null) return;
+        SecondsLeft = null;
+        if (input.Interact)
+        {
+            FindInteraction();
+            if (Nearby is { } target) Send("event.interact", target.Owner);
+        }
         foreach (var (id, instance) in instances)
         {
             if (!scene.Exists(id)) { instances.Remove(id); continue; }
+            var gameplay = instance.Context.Gameplay;
+            gameplay.Input = input;
             instance.Send("event.step");
             if (instance.Context.Events.Count > 0) { var result = instance.Flush(); Executed?.Invoke(id, result); }
+            if (gameplay.Remaining is double left) SecondsLeft = Math.Min(left, SecondsLeft ?? left);
+            if (gameplay.Result != null) { RoundResult = gameplay.Result; break; }
         }
+        if (sensors.Count > 0 && RoundResult == null)
+        {
+            HashSet<(EntityId, EntityId)> next = [];
+            foreach (var owner in sensors)
+            {
+                if (!scene.Exists(owner) || scene.Appearance(owner).Collider is not { Enabled: true } sensor) continue;
+                foreach (var id in scene.EntityIds)
+                {
+                    if (id == owner || scene.Appearance(id).Collider is not { } other || !(sensor.Trigger || other.Trigger)) continue;
+                    if (!sensor.Overlaps(scene.GetPositionValue(owner), other, scene.GetPositionValue(id))) continue;
+                    next.Add((owner, id));
+                    if (!contacts.Contains((owner, id))) Send("event.trigger", owner);
+                }
+            }
+            contacts = next;
+        }
+        Animator.Tick(scene, delta);
+        if (HasInteractions) FindInteraction();
+        input = input with { Click = null, Interact = false };
     }
 }
 public static class GraphSerializer

@@ -1,0 +1,50 @@
+{
+  "Version": 1,
+  "Id": "outpost-Player",
+  "Nodes": [
+    {
+      "Id": "walk",
+      "Type": "control.wasd",
+      "X": 0,
+      "Y": 0,
+      "Values": {
+        "speed": 4,
+        "bounded": true
+      }
+    },
+    {
+      "Id": "click",
+      "Type": "control.tap",
+      "X": 270,
+      "Y": 0,
+      "Values": {
+        "speed": 4,
+        "bounded": true
+      }
+    },
+    {
+      "Id": "start",
+      "Type": "event.start",
+      "X": 0,
+      "Y": 170,
+      "Values": {}
+    },
+    {
+      "Id": "intro",
+      "Type": "message",
+      "X": 270,
+      "Y": 170,
+      "Values": {
+        "text": "Подойдите к смотрителю в фиолетовом плаще и нажмите E."
+      }
+    }
+  ],
+  "Connections": [
+    {
+      "FromNode": "start",
+      "FromPort": "exec",
+      "ToNode": "intro",
+      "ToPort": "exec"
+    }
+  ]
+}

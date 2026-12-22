@@ -1,0 +1,106 @@
+{
+  "Version": 1,
+  "Id": "outpost-Key",
+  "Nodes": [
+    {
+      "Id": "use",
+      "Type": "event.interact",
+      "X": 0,
+      "Y": 0,
+      "Values": {
+        "prompt": "Подобрать ключ",
+        "radius": 1.85
+      }
+    },
+    {
+      "Id": "item",
+      "Type": "inventory.has",
+      "X": 0,
+      "Y": 150,
+      "Values": {
+        "item": "Поручение"
+      }
+    },
+    {
+      "Id": "check",
+      "Type": "branch",
+      "X": 260,
+      "Y": 0,
+      "Values": {}
+    },
+    {
+      "Id": "locked",
+      "Type": "message",
+      "X": 530,
+      "Y": 170,
+      "Values": {
+        "text": "Сначала поговорите со смотрителем у западных жаровен."
+      }
+    },
+    {
+      "Id": "ok",
+      "Type": "inventory.give",
+      "X": 530,
+      "Y": 0,
+      "Values": {
+        "item": "Ключ"
+      }
+    },
+    {
+      "Id": "hide",
+      "Type": "scene.visible",
+      "X": 790,
+      "Y": 0,
+      "Values": {
+        "visible": false
+      }
+    },
+    {
+      "Id": "hint",
+      "Type": "message",
+      "X": 790,
+      "Y": 170,
+      "Values": {
+        "text": "Ключ у вас! Идите к сундуку в правом нижнем углу и нажмите E."
+      }
+    }
+  ],
+  "Connections": [
+    {
+      "FromNode": "use",
+      "FromPort": "exec",
+      "ToNode": "check",
+      "ToPort": "exec"
+    },
+    {
+      "FromNode": "item",
+      "FromPort": "result",
+      "ToNode": "check",
+      "ToPort": "condition"
+    },
+    {
+      "FromNode": "check",
+      "FromPort": "false",
+      "ToNode": "locked",
+      "ToPort": "exec"
+    },
+    {
+      "FromNode": "check",
+      "FromPort": "true",
+      "ToNode": "ok",
+      "ToPort": "exec"
+    },
+    {
+      "FromNode": "ok",
+      "FromPort": "completed",
+      "ToNode": "hide",
+      "ToPort": "exec"
+    },
+    {
+      "FromNode": "hide",
+      "FromPort": "completed",
+      "ToNode": "hint",
+      "ToPort": "exec"
+    }
+  ]
+}

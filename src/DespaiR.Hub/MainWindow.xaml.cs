@@ -81,6 +81,7 @@ public partial class MainWindow : Window
         HubVersion.Text = "Hub " + (File.Exists(versionFile) ? File.ReadAllText(versionFile).Trim() : "Dev");
         PageTitle.Text = page switch
         {
+            "trash" => "Корзина проектов",
             "versions" => "Версии движка",
             "templates" => "Шаблоны",
             "docs" => "Документация",
@@ -91,6 +92,8 @@ public partial class MainWindow : Window
         {
             case "versions": RenderVersions(versions); break;
             case "templates":
+                AddGameTemplate(ProjectTemplate.Outpost, "Сумеречная застава", "Поговорите со смотрителем, подберите ключ и откройте сундук. WASD, Shift и E.", "Assets/Presets/DarkFantasy/Knight.png");
+                AddGameTemplate(ProjectTemplate.CatMouse, "Кошки-мышки", "Управляйте мышкой с помощью WASD или щелчком. Продержитесь 20 секунд.", "Assets/Cat.png");
                 AddTemplate("2D", "Прямоугольная сетка для платформера или игры с видом сверху.", false);
                 AddTemplate("Изометрия", "Ромбовидная сетка для тактики или строительства.", true);
                 PageContent.Children.Add(GraphGuide());
@@ -108,6 +111,7 @@ public partial class MainWindow : Window
                 }));
                 break;
             case "settings": RenderSettings(); break;
+            case "trash": RenderTrash(); break;
             default: RenderProjects(); break;
         }
     }
@@ -121,12 +125,29 @@ public partial class MainWindow : Window
         if (exists)
         {
             menu.Items.Add(Menu("Открыть", () => _ = LaunchSafely(project)));
+            var version = InstalledVersions().FirstOrDefault(v => v.Version == project.EngineVersion);
+            if (version != null && Version.TryParse(version.Version, out var number) && number >= new Version(0, 1, 13))
+            {
+                var runtime = Path.Combine(version.Directory, "DespaiR.Runtime.exe");
+                if (File.Exists(runtime)) menu.Items.Add(Menu("Запустить игру", () => StartRuntime(project, runtime)));
+            }
             menu.Items.Add(Menu("Показать в проводнике", () => OpenShell(Path.GetDirectoryName(project.Path)!)));
             menu.Items.Add(Menu("Изменить обложку…", () => { if (PickImage() is { } image) { library.ChangeProject(project, "cover", image); Render(); } }));
-            menu.Items.Add(Menu("Выбрать версию…", () => ChooseVersion(project)));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Menu("Переименовать…", () => RenameProject(project)));
+            menu.Items.Add(Menu("Сменить версию редактора…", () => ChooseVersion(project)));
+            menu.Items.Add(Menu("Дублировать проект…", () => DuplicateProject(project)));
+            menu.Items.Add(Menu("Скопировать путь", () => Clipboard.SetText(Path.GetDirectoryName(project.Path)!)));
         }
         else menu.Items.Add(Menu("Указать новый путь…", () => Import(true, project)));
         menu.Items.Add(Menu("Убрать из списка", () => { if (Confirm($"Убрать «{project.Name}» из библиотеки? Файлы сохранятся.")) { library.Remove(project); Render(); } }));
+        if (exists)
+        {
+            var trash = Menu("Удалить проект…", () => TrashProject(project));
+            trash.Foreground = Brushes.Salmon;
+            menu.Items.Add(trash);
+        }
+        more.ContextMenu = menu;
         more.Click += (_, _) => { menu.PlacementTarget = more; menu.IsOpen = true; };
         more.Background = Brushes.Transparent;
         more.BorderThickness = new Thickness(0);
@@ -203,12 +224,12 @@ public partial class MainWindow : Window
         content.Children.Add(Label(description, 15, true));
         var buttons = new WrapPanel { Margin = new(0, 8, 0, 0) };
         buttons.Children.Add(ActionButton("Пустой проект", () => CreateProject(isometric)));
-        buttons.Children.Add(ActionButton("Пример Graph", () => CreateProject(isometric, true), true));
+        buttons.Children.Add(ActionButton("Пример Graph", () => CreateProject(isometric, ProjectTemplate.Branch), true));
         content.Children.Add(buttons); row.Children.Add(content);
         PageContent.Children.Add(Card(row));
     }
 
-    private void CreateProject(bool isometric = false, bool example = false)
+    private void CreateProject(bool isometric = false, ProjectTemplate example = ProjectTemplate.Empty)
     {
         var versions = InstalledVersions().Where(v => v.Editor is not null).ToArray();
         if (versions.Length == 0) { page = "versions"; Render(); throw new InvalidOperationException("Установите версию движка с Editor."); }
@@ -236,21 +257,27 @@ public partial class MainWindow : Window
         body.Children.Add(version);
         body.Children.Add(Label("Шаблон", 13));
         body.Children.Add(template);
-        var sample = new CheckBox { Content = "Добавить дракона и пример DespaiR Graph", IsChecked = example, Margin = new(0, 4, 0, 12) };
+        var sample = new ComboBox { ItemsSource = new[] { "Пустая сцена", "Пример Graph", "Кошки-мышки", "Сумеречная застава" }, SelectedIndex = (int)example, Margin = new(0, 4, 0, 12) };
+        body.Children.Add(Label("Содержимое проекта", 13));
         body.Children.Add(sample);
-        if (example && versions.Any(v => Version.TryParse(v.Version, out var parsed) && parsed >= new Version(0, 1, 12))) version.SelectedIndex = 0;
+        void UpdateTemplate()
+        {
+            bool demo = sample.SelectedIndex >= 2;
+            if (demo) template.SelectedIndex = 0;
+            template.IsEnabled = !demo;
+            if (sample.SelectedIndex > 0) version.SelectedIndex = 0;
+        }
+        sample.SelectionChanged += (_, _) => UpdateTemplate();
+        UpdateTemplate();
+        if (example is ProjectTemplate.Outpost or ProjectTemplate.CatMouse) name.Text = (string)sample.SelectedItem;
         body.Children.Add(Label("Обложка проекта", 13));
         body.Children.Add(cover);
         body.Children.Add(preview);
         HubProject? created = null;
         Dialog("Создать проект", body, "Создать", () =>
         {
-            var title = name.Text.Trim();
-            if (title.Length == 0 || title.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || title.EndsWith('.') ||
-                Path.GetFileNameWithoutExtension(title).ToUpperInvariant() is "CON" or "PRN" or "AUX" or "NUL" ||
-                System.Text.RegularExpressions.Regex.IsMatch(title, @"^(COM|LPT)[1-9¹²³](\.|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
-                throw new InvalidDataException("Введите допустимое имя папки проекта.");
-            created = library.Create(customFolder ?? Path.Combine(ProjectsRoot, title), title, (string)version.SelectedItem!, template.SelectedIndex == 1, image, sample.IsChecked == true);
+            var title = ProjectLibrary.FolderName(name.Text);
+            created = library.Create(customFolder ?? Path.Combine(ProjectsRoot, title), title, (string)version.SelectedItem!, template.SelectedIndex == 1, image, (ProjectTemplate)sample.SelectedIndex);
         });
         if (created is null) return;
         page = "projects";
@@ -356,19 +383,6 @@ public partial class MainWindow : Window
         return selected;
     }
 
-    private void ChooseVersion(HubProject project)
-    {
-        var selected = SelectVersion("Версия проекта", $"Текущая версия: {project.EngineVersion ?? "не указана"}. Выберите версию для следующего запуска.");
-        if (selected is null || selected == project.EngineVersion) return;
-        var name = Path.GetFileName(Path.GetDirectoryName(project.Path)) + "-" + selected;
-        var copy = Path.Combine(ProjectsRoot, name);
-        if (Confirm($"Скопировать «{project.Name}» для версии {selected}? Исходный проект сохранится.\n\nПапка копии: {copy}"))
-        {
-            library.CopyForVersion(project, copy, selected);
-            Render();
-        }
-    }
-
     private async Task Launch(HubProject project)
     {
         project = ProjectLibrary.Read(project.Path) with { LastOpened = project.LastOpened };
@@ -426,6 +440,7 @@ public partial class MainWindow : Window
 
     private void RenderSettings()
     {
+        PageContent.Children.Add(ActionButton($"Корзина проектов ({library.Settings.Trash.Count})", () => { page = "trash"; Render(); }));
         var settings = library.Settings;
         var body = new StackPanel();
         body.Children.Add(Label("Пути и инструменты", 22));

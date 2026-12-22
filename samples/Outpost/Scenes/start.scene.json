@@ -1,0 +1,351 @@
+{
+  "format": "despair.scene",
+  "version": 2,
+  "orthogonal": true,
+  "entities": [
+    {
+      "id": "1",
+      "name": "Рыцарь",
+      "position": {
+        "x": 2,
+        "y": 5
+      },
+      "appearance": {
+        "image": "Assets/Presets/DarkFantasy/Knight.png",
+        "animation": {
+          "frames": [
+            "Assets/Presets/DarkFantasy/Knight.png",
+            "Assets/Presets/DarkFantasy/Knight1.png",
+            "Assets/Presets/DarkFantasy/Knight2.png",
+            "Assets/Presets/DarkFantasy/Knight3.png",
+            "Assets/Presets/DarkFantasy/Knight4.png",
+            "Assets/Presets/DarkFantasy/Knight5.png",
+            "Assets/Presets/DarkFantasy/Knight6.png",
+            "Assets/Presets/DarkFantasy/Knight7.png",
+            "Assets/Presets/DarkFantasy/Knight8.png",
+            "Assets/Presets/DarkFantasy/Knight9.png"
+          ],
+          "durations": [
+            100,
+            100,
+            100,
+            100,
+            100,
+            100,
+            100,
+            100,
+            100,
+            100
+          ],
+          "idle": {
+            "first": 0,
+            "last": 1,
+            "fps": 2
+          },
+          "walk": {
+            "first": 2,
+            "last": 5,
+            "fps": 7
+          },
+          "run": {
+            "first": 6,
+            "last": 9,
+            "fps": 12
+          },
+          "faceMovement": true,
+          "runThreshold": 5.6
+        },
+        "collider": {
+          "shape": "Circle",
+          "radius": 0.36,
+          "offsetY": 0.33
+        }
+      },
+      "graph": "Graphs/Player.drgraph"
+    },
+    {
+      "id": "2",
+      "name": "Смотритель",
+      "position": {
+        "x": 4,
+        "y": 4
+      },
+      "appearance": {
+        "image": "Assets/Presets/DarkFantasy/Warden.png",
+        "collider": {
+          "width": 0.88,
+          "height": 0.85,
+          "offsetY": 0.3
+        }
+      },
+      "graph": "Graphs/Warden.drgraph"
+    },
+    {
+      "id": "3",
+      "name": "Рунный ключ",
+      "position": {
+        "x": 12,
+        "y": 2
+      },
+      "appearance": {
+        "image": "Assets/Presets/DarkFantasy/Key.png",
+        "collider": {
+          "radius": 0.4,
+          "shape": "Circle",
+          "trigger": true
+        }
+      },
+      "graph": "Graphs/Key.drgraph"
+    },
+    {
+      "id": "4",
+      "name": "Сундук",
+      "position": {
+        "x": 15,
+        "y": 7
+      },
+      "appearance": {
+        "image": "Assets/Presets/DarkFantasy/Chest.png",
+        "collider": {
+          "width": 1.2,
+          "height": 0.8,
+          "offsetY": 0.2
+        }
+      },
+      "graph": "Graphs/Chest.drgraph"
+    },
+    {
+      "id": "5",
+      "name": "Каменный двор",
+      "position": {
+        "x": 8.5,
+        "y": 4.5
+      },
+      "appearance": {
+        "image": "Assets/Presets/DarkFantasy/Courtyard.png",
+        "locked": true,
+        "layer": -5
+      }
+    },
+    {
+      "id": "6",
+      "name": "Ель 1",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "appearance": {
+        "image": "Assets/Presets/DarkFantasy/Pine.png",
+        "scale": 1.4,
+        "collider": {
+          "shape": "Circle",
+          "radius": 0.4,
+          "offsetY": 0.35
+        }
+      }
+    },
+    {
+      "id": "7",
+      "name": "Ель 2",
+      "position": {
+        "x": 17,
+        "y": 0
+      },
+      "appearance": {
+        "image": "Assets/Presets/DarkFantasy/Pine.png",
+        "scale": 1.4,
+        "collider": {
+          "shape": "Circle",
+          "radius": 0.4,
+          "offsetY": 0.35
+        }
+      }
+    },
+    {
+      "id": "8",
+      "name": "Ель 3",
+      "position": {
+        "x": 0,
+        "y": 9
+      },
+      "appearance": {
+        "image": "Assets/Presets/DarkFantasy/Pine.png",
+        "scale": 1.4,
+        "collider": {
+          "shape": "Circle",
+          "radius": 0.4,
+          "offsetY": 0.35
+        }
+      }
+    },
+    {
+      "id": "9",
+      "name": "Ель 4",
+      "position": {
+        "x": 17,
+        "y": 9
+      },
+      "appearance": {
+        "image": "Assets/Presets/DarkFantasy/Pine.png",
+        "scale": 1.4,
+        "collider": {
+          "shape": "Circle",
+          "radius": 0.4,
+          "offsetY": 0.35
+        }
+      }
+    },
+    {
+      "id": "10",
+      "name": "Ель 5",
+      "position": {
+        "x": 8,
+        "y": 1
+      },
+      "appearance": {
+        "image": "Assets/Presets/DarkFantasy/Pine.png",
+        "scale": 1.4,
+        "collider": {
+          "shape": "Circle",
+          "radius": 0.4,
+          "offsetY": 0.35
+        }
+      }
+    },
+    {
+      "id": "11",
+      "name": "Ель 6",
+      "position": {
+        "x": 8,
+        "y": 8
+      },
+      "appearance": {
+        "image": "Assets/Presets/DarkFantasy/Pine.png",
+        "scale": 1.4,
+        "collider": {
+          "shape": "Circle",
+          "radius": 0.4,
+          "offsetY": 0.35
+        }
+      }
+    },
+    {
+      "id": "12",
+      "name": "Ель 7",
+      "position": {
+        "x": 14,
+        "y": 0
+      },
+      "appearance": {
+        "image": "Assets/Presets/DarkFantasy/Pine.png",
+        "scale": 1.4,
+        "collider": {
+          "shape": "Circle",
+          "radius": 0.4,
+          "offsetY": 0.35
+        }
+      }
+    },
+    {
+      "id": "13",
+      "name": "Жаровня 1",
+      "position": {
+        "x": 3,
+        "y": 2
+      },
+      "appearance": {
+        "image": "Assets/Presets/DarkFantasy/Brazier.png",
+        "collider": {
+          "width": 0.65,
+          "height": 0.65,
+          "offsetY": 0.25
+        }
+      }
+    },
+    {
+      "id": "14",
+      "name": "Жаровня 2",
+      "position": {
+        "x": 5,
+        "y": 2
+      },
+      "appearance": {
+        "image": "Assets/Presets/DarkFantasy/Brazier.png",
+        "collider": {
+          "width": 0.65,
+          "height": 0.65,
+          "offsetY": 0.25
+        }
+      }
+    },
+    {
+      "id": "15",
+      "name": "Жаровня 3",
+      "position": {
+        "x": 14,
+        "y": 6
+      },
+      "appearance": {
+        "image": "Assets/Presets/DarkFantasy/Brazier.png",
+        "collider": {
+          "width": 0.65,
+          "height": 0.65,
+          "offsetY": 0.25
+        }
+      }
+    },
+    {
+      "id": "16",
+      "name": "Жаровня 4",
+      "position": {
+        "x": 16,
+        "y": 6
+      },
+      "appearance": {
+        "image": "Assets/Presets/DarkFantasy/Brazier.png",
+        "collider": {
+          "width": 0.65,
+          "height": 0.65,
+          "offsetY": 0.25
+        }
+      }
+    },
+    {
+      "id": "17",
+      "name": "Жаровня 5",
+      "position": {
+        "x": 8,
+        "y": 3
+      },
+      "appearance": {
+        "image": "Assets/Presets/DarkFantasy/Brazier.png",
+        "collider": {
+          "width": 0.65,
+          "height": 0.65,
+          "offsetY": 0.25
+        }
+      }
+    },
+    {
+      "id": "18",
+      "name": "Жаровня 6",
+      "position": {
+        "x": 8,
+        "y": 6
+      },
+      "appearance": {
+        "image": "Assets/Presets/DarkFantasy/Brazier.png",
+        "collider": {
+          "width": 0.65,
+          "height": 0.65,
+          "offsetY": 0.25
+        }
+      }
+    }
+  ],
+  "tileMap": {
+    "width": 18,
+    "height": 10,
+    "cells": []
+  }
+}

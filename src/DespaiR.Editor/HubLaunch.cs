@@ -1,14 +1,10 @@
 using System.IO.Pipes;
-using System.Security.Cryptography;
 using System.Text;
 
 namespace DespaiR.Editor;
 
 internal static class HubLaunch
 {
-    internal static Mutex LockProject(string path) => new(false,
-        @"Local\DespaiR.Editor.Project." + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant()))));
-
     internal static void Report(string? error)
     {
         var channel = Environment.GetEnvironmentVariable("DESPAIR_HUB_LAUNCH_PIPE");

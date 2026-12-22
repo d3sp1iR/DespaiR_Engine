@@ -21,7 +21,10 @@ internal sealed partial class EditorGame : Game
     private Scene scene = new();
     private SceneHistory history = null!;
     private Scene? editScene;
+    private static readonly TimeSpan PlayStep = TimeSpan.FromSeconds(1d / 60d);
     private SimulationClock? simulationClock;
+    private bool AcceptGameInput => IsActive && gameView && !ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopup) &&
+        !ImGui.GetIO().WantTextInput && !ImGui.IsAnyItemActive();
     private bool isPlaying;
     private string? scenePath;
     private string status = "Новая сцена";
@@ -101,7 +104,7 @@ internal sealed partial class EditorGame : Game
         Layout();
         DrawWorkspace();
         ProcessInput();
-        if (isPlaying && simulationClock is { IsPaused: false } clock)
+        if (isPlaying && AcceptGameInput && playingGraphs?.RoundResult == null && simulationClock is { IsPaused: false } clock)
             clock.Advance(gameTime.ElapsedGameTime, scene);
         if (!graphPanel) DrawWorld();
         if (gameView) DrawGameUIPreview();
@@ -120,16 +123,49 @@ internal sealed partial class EditorGame : Game
     {
         var draw = ImGui.GetBackgroundDrawList();
         draw.PushClipRect(viewMin, viewMax, true);
-        foreach (var element in EnumerateUi(gameUi.Canvas))
+        if (playingGraphs is { } running)
         {
-            var r = element.LayoutRect;
-            var min = viewMin + new NumVector2(r.X, r.Y); var max = min + new NumVector2(r.Z, r.W);
-            var color = element switch { Button b when b.IsHovered => ImGui.GetColorU32(new NumVector4(.25f, .7f, .95f, .95f)), Panel => ImGui.GetColorU32(new NumVector4(.08f, .1f, .16f, .92f)), _ => ImGui.GetColorU32(new NumVector4(.18f, .22f, .3f, .95f)) };
-            draw.AddRectFilled(min, max, color, 4);
-            if (element is Button button) draw.AddText(min + new NumVector2(10, 12), ImGui.GetColorU32(new NumVector4(1, 1, 1, 1)), button.Label);
-            if (element is Text text) draw.AddText(min, ImGui.GetColorU32(new NumVector4(1, 1, 1, 1)), text.Value);
+            foreach (var goal in running.Destinations)
+            {
+                var point = Screen(goal);
+                draw.AddCircle(point, 10, Ink(0xFBD786), 24, 2);
+                draw.AddCircleFilled(point, 3, Ink(0xFBD786));
+            }
+            if (running.Nearby is { } interaction && running.RoundResult == null)
+            {
+                var hint = "E   " + interaction.Prompt;
+                var size = ImGui.CalcTextSize(hint) + new NumVector2(24, 14);
+                var pos = Screen(scene.GetPositionValue(interaction.Owner)) - new NumVector2(size.X / 2, 68);
+                pos = NumVector2.Max(viewMin, NumVector2.Min(pos, viewMax - size));
+                draw.AddRectFilled(pos, pos + size, Ink(Field), 5);
+                draw.AddText(pos + new NumVector2(12, 7), Ink(0xFAD79A), hint);
+            }
+            if (running.Inventory.Count != 0 && running.RoundResult == null)
+                draw.AddText(viewMin + new NumVector2(14, 10), Ink(0xFAD79A), "Сумка   /   " + string.Join("   ·   ", running.Inventory));
+            if (running.RoundResult is { } result)
+            {
+                draw.AddRectFilled(viewMin, viewMax, 0x88000000);
+                var center = ViewCenter;
+                var heading = ImGui.CalcTextSize(result);
+                var half = new NumVector2(Math.Max(153, heading.X / 2 + 26), 52);
+                draw.AddRectFilled(center - half, center + half, Ink(Surface), 9);
+                draw.AddRect(center - half, center + half, Ink(Edge), 9);
+                draw.AddText(center - new NumVector2(heading.X / 2, 26), Ink(Light), result);
+                const string again = "R   /   Сыграть ещё";
+                draw.AddText(center + new NumVector2(-ImGui.CalcTextSize(again).X / 2, 10), Ink(Green), again);
+            }
         }
-        if (gameMessage != "")
+        if (playingGraphs?.HasButton == true)
+            foreach (var element in EnumerateUi(gameUi.Canvas))
+            {
+                var r = element.LayoutRect;
+                var min = viewMin + new NumVector2(r.X, r.Y); var max = min + new NumVector2(r.Z, r.W);
+                var color = element switch { Button b when b.IsHovered => ImGui.GetColorU32(new NumVector4(.25f, .7f, .95f, .95f)), Panel => ImGui.GetColorU32(new NumVector4(.08f, .1f, .16f, .92f)), _ => ImGui.GetColorU32(new NumVector4(.18f, .22f, .3f, .95f)) };
+                draw.AddRectFilled(min, max, color, 4);
+                if (element is Button button) draw.AddText(min + new NumVector2(10, 12), ImGui.GetColorU32(new NumVector4(1, 1, 1, 1)), button.Label);
+                if (element is Text text) draw.AddText(min, ImGui.GetColorU32(new NumVector4(1, 1, 1, 1)), text.Value);
+            }
+        if (gameMessage != "" && playingGraphs?.RoundResult == null)
         {
             var a = new NumVector2(viewMin.X + 16, viewMax.Y - 48);
             draw.AddRectFilled(a, new(viewMax.X - 16, viewMax.Y - 10), Ink(Surface), 5);
@@ -154,16 +190,22 @@ internal sealed partial class EditorGame : Game
         gameView = true;
         editScene = scene;
         scene = copy;
-        simulationClock = new SimulationClock(TimeSpan.FromSeconds(1d / 60d));
+        simulationClock = new SimulationClock(PlayStep);
         simulationClock.BeforeStep += playingGraphs!.Step;
         isPlaying = true;
         status = "Игра запущена";
         console = "Игровая копия запущена";
     }
 
+    private void RestartPlay()
+    {
+        StopPlay();
+        StartPlay();
+    }
+
     private void StepPlay()
     {
-        if (!isPlaying || simulationClock is null) return;
+        if (!isPlaying || simulationClock is null || playingGraphs?.RoundResult != null) return;
         if (!simulationClock.IsPaused) simulationClock.Pause();
         simulationClock.Step(scene);
         status = "Пауза";
@@ -212,6 +254,7 @@ internal sealed partial class EditorGame : Game
     private void ReplaceScene(Scene replacement, string? path)
     {
         CancelGesture();
+        animationOwner = null;
         tabs.Clear(); active = null;
         scene = replacement;
         history = new SceneHistory(scene);

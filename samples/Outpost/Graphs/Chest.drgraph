@@ -1,0 +1,76 @@
+{
+  "Version": 1,
+  "Id": "outpost-Chest",
+  "Nodes": [
+    {
+      "Id": "use",
+      "Type": "event.interact",
+      "X": 0,
+      "Y": 0,
+      "Values": {
+        "prompt": "Открыть сундук",
+        "radius": 1.85
+      }
+    },
+    {
+      "Id": "item",
+      "Type": "inventory.has",
+      "X": 0,
+      "Y": 150,
+      "Values": {
+        "item": "Ключ"
+      }
+    },
+    {
+      "Id": "check",
+      "Type": "branch",
+      "X": 260,
+      "Y": 0,
+      "Values": {}
+    },
+    {
+      "Id": "locked",
+      "Type": "message",
+      "X": 530,
+      "Y": 170,
+      "Values": {
+        "text": "Сундук заперт. Вам нужен рунный ключ."
+      }
+    },
+    {
+      "Id": "ok",
+      "Type": "game.end",
+      "X": 530,
+      "Y": 0,
+      "Values": {
+        "text": "Сундук открыт! Задание выполнено."
+      }
+    }
+  ],
+  "Connections": [
+    {
+      "FromNode": "use",
+      "FromPort": "exec",
+      "ToNode": "check",
+      "ToPort": "exec"
+    },
+    {
+      "FromNode": "item",
+      "FromPort": "result",
+      "ToNode": "check",
+      "ToPort": "condition"
+    },
+    {
+      "FromNode": "check",
+      "FromPort": "false",
+      "ToNode": "locked",
+      "ToPort": "exec"
+    },
+    {
+      "FromNode": "check",
+      "FromPort": "true",
+      "ToNode": "ok",
+      "ToPort": "exec"
+    }
+  ]
+}

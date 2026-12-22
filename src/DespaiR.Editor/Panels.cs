@@ -161,6 +161,13 @@ internal sealed partial class EditorGame
             if (ImGui.CollapsingHeader(T("Трансформация", "Transform"), ImGuiTreeNodeFlags.DefaultOpen))
             {
                 var p = scene.GetPositionValue(id);
+                if (ActionButton("Сброс##transform", false, "Обнулить позицию, поворот и масштаб"))
+                {
+                    int start = history.UndoCount;
+                    history.MoveEntity(id, V.Zero);
+                    history.SetAppearance(id, a with { Rotation = 0, Scale = 1 });
+                    history.GroupSince(start);
+                }
                 Numeric("X", p.X, .05f, x => history.MoveEntity(id, new(x, p.Y)));
                 Numeric("Y", p.Y, .05f, y => history.MoveEntity(id, new(p.X, y)));
                 Numeric(T("Поворот", "Rotation"), a.Rotation, 1, r => history.SetAppearance(id, a with { Rotation = r }));
@@ -171,26 +178,90 @@ internal sealed partial class EditorGame
                 ImGui.SetNextItemWidth(-1);
                 if (ImGui.BeginCombo("##asset", Path.GetFileName(a.Image) ?? T("Без спрайта", "No sprite")))
                 {
-                    if (ImGui.Selectable(T("Без спрайта", "No sprite"))) history.SetAppearance(id, a with { Image = null });
+                    if (ImGui.Selectable(T("Без спрайта", "No sprite"))) history.SetAppearance(id, a with { Image = null, Animation = null });
                     foreach (var path in assets)
-                        if (ImGui.Selectable(path, a.Image == path)) history.SetAppearance(id, a with { Image = path, Scale = FitScale(path) });
+                        if (ImGui.Selectable(path, a.Image == path)) history.SetAppearance(id, a with { Image = path, Scale = FitScale(path), Animation = ReadAnimation(path) });
                     ImGui.EndCombo();
                 }
                 if (a.Image != null && Texture(a.Image) is null) ImGui.TextColored(Rgb(Accent), T("Файл недоступен", "File unavailable"));
-                if (ActionButton(T("Загрузить PNG", "Load PNG"))) PathDialog(FileAction.Import, id);
-            }
-            ImGui.SeparatorText("DespaiR Graph");
-            if (scene.GraphPath(id) is { } script)
-            {
-                if (ActionButton(Path.GetFileName(script))) ShowGraph(script);
+                if (Texture(a.Image) is { } texture)
+                {
+                    ImGui.Image(texture.Id, texture.Size * (44 / Math.Max(texture.Size.X, texture.Size.Y)));
+                    ImGui.SameLine();
+                    ImGui.TextDisabled($"{texture.Size.X} x {texture.Size.Y} px");
+                }
+                Numeric("Слой", a.Layer, .2f, n => history.SetAppearance(id, a with { Layer = (int)n }));
+                if (ActionButton(T("Импорт", "Import"), false, "PNG / Aseprite")) PathDialog(FileAction.Import, id);
                 ImGui.SameLine();
-                if (ActionButton("x", false, "Отвязать граф")) history.SetGraph(id, null);
+                if (ActionButton("Пресеты")) ImGui.OpenPopup("##pickPreset");
+                if (ImGui.BeginPopup("##pickPreset"))
+                {
+                    foreach (var preset in Presets) if (ImGui.MenuItem(preset.Name)) AddPreset(preset.File, ViewCenter, id);
+                    ImGui.EndPopup();
+                }
             }
-            else
+            if (a.Image != null && ImGui.CollapsingHeader("Анимация", ImGuiTreeNodeFlags.DefaultOpen))
             {
-                if (ActionButton("+ Создать граф")) { NewGraph(); Attach(); }
-                ImGui.SameLine();
-                if (ActionButton("Выбрать")) { ShowGraph(); PathDialog(FileAction.Graph); }
+                if (a.Animation is { } animation) ImGui.TextDisabled($"Кадров   {animation.Frames.Length}    /    Бег от {animation.RunThreshold:0.0}");
+                if (ActionButton("Настроить анимации")) StartAnimationEditor(id);
+                if (a.Animation != null)
+                {
+                    ImGui.SameLine();
+                    if (ActionButton("x##anim", false, "Снять анимацию")) history.SetAppearance(id, a with { Animation = null });
+                }
+            }
+            if (ActionButton("+ Поведение", false, "Добавить готовый блок в граф объекта")) ImGui.OpenPopup("##behavior");
+            if (ImGui.BeginPopup("##behavior"))
+            {
+                foreach (string type in new[] { "control.wasd", "control.tap", "ai.chase", "event.interact", "event.trigger", "game.timer" })
+                {
+                    if (!ImGui.MenuItem(Catalog[type].Title)) continue;
+                    try
+                    {
+                        if (scene.GraphPath(id) is { } file) LoadGraph(file);
+                        else { NewGraph(); Attach(); }
+                        selectedGraphNode = graph.Nodes.FirstOrDefault(n => n.Type == type);
+                        if (selectedGraphNode == null)
+                        {
+                            addPoint = graph.Nodes.Count == 0 ? V.Zero : new(graph.Nodes.Min(n => n.X), graph.Nodes.Max(n => n.Y + Height(n)) + 42);
+                            InsertNode(type);
+                        }
+                        fitGraph = true;
+                        graphNote = Catalog[type].Help;
+                    }
+                    catch (Exception ex) { console = ex.Message; OpenDock(Dock.Console); }
+                }
+                ImGui.EndPopup();
+            }
+            if (a.Collider is { } collider && ImGui.CollapsingHeader("Коллайдер 2D", ImGuiTreeNodeFlags.DefaultOpen))
+            {
+                ColliderInspector(id, a, collider);
+            }
+            if (a.Collider == null && ActionButton("+ Коллайдер 2D")) history.SetAppearance(id, a with { Collider = new() });
+            if (ImGui.CollapsingHeader("DespaiR Graph", ImGuiTreeNodeFlags.DefaultOpen))
+            {
+
+                if (scene.GraphPath(id) is { } script)
+                {
+                    if (ActionButton(Path.GetFileName(script))) ShowGraph(script);
+                    ImGui.SameLine();
+                    if (ActionButton("x", false, "Отвязать граф")) history.SetGraph(id, null);
+                }
+                else
+                {
+                    if (ActionButton("+ Создать граф")) { NewGraph(); Attach(); }
+                    ImGui.SameLine();
+                    if (ActionButton("Выбрать")) { ShowGraph(); PathDialog(FileAction.Graph); }
+                }
+                ImGui.SetNextItemWidth(-1);
+                if (ImGui.BeginCombo("##graphPicker", "Назначить граф из проекта"))
+                {
+                    var dir = Path.Combine(Root, "Graphs");
+                    if (Directory.Exists(dir))
+                        foreach (var file in Directory.EnumerateFiles(dir, "*.drgraph"))
+                            if (ImGui.Selectable(Path.GetFileName(file))) history.SetGraph(id, "Graphs/" + Path.GetFileName(file));
+                    ImGui.EndCombo();
+                }
             }
             ImGui.Separator();
             if (ActionButton(T("Дублировать", "Duplicate"))) Duplicate();
@@ -217,12 +288,13 @@ internal sealed partial class EditorGame
             Tab(value switch
             {
                 Dock.Resources => T("Ресурсы", "Assets"),
+                Dock.Presets => T("Пресеты", "Presets"),
                 Dock.Console => T("Консоль", "Console"),
                 Dock.History => T("История", "History"),
                 _ => T("Палитра", "Palette")
             }, dock == value, () => OpenDock(value));
         }
-        ImGui.SameLine(Math.Max(410, viewMax.X - 50));
+        ImGui.SameLine(Math.Max(493, viewMax.X - 50));
         if (ImGui.Button(collapsed ? "+" : "-")) collapsed = !collapsed;
         if (collapsed) return;
         ImGui.Separator();
@@ -254,6 +326,7 @@ internal sealed partial class EditorGame
                 { selectedTile = value; SetTool(EditorTool.Tiles); graphPanel = gameView = false; }
             }
         }
+        if (dock == Dock.Presets) DrawPresets();
         if (dock == Dock.Resources) { if (graphPanel) QuickNodes(); else DrawAssets(); }
         ImGui.EndDisabled();
     }

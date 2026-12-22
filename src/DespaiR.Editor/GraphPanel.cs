@@ -21,11 +21,21 @@ internal sealed partial class EditorGame
 
     private void InsertNode(string type)
     {
-        while (graph.Nodes.Any(n => Math.Abs(n.X - addPoint.X) < 50 && Math.Abs(n.Y - addPoint.Y) < 50)) addPoint += new V(55, 55);
+        var initial = addPoint;
+        bool reposition = false;
+        for (int attempt = 0; attempt <= graph.Nodes.Count && graph.Nodes.Any(n => Math.Abs(n.X - addPoint.X) < NodeWidth + 18 && addPoint.Y < n.Y + Height(n) + 12 && n.Y < addPoint.Y + 168); attempt++)
+        {
+            reposition = true;
+            addPoint.Y += 182;
+            if (addPoint.Y > initial.Y + 365) addPoint = new(addPoint.X + NodeWidth + 74, initial.Y);
+        }
+        if (reposition) fitGraph = true;
+        bool first = graph.Nodes.Count == 0;
         var match = MatchPort(type);
         var node = AddNode(type, addPoint);
         if (match != null) FinishWire(node, match);
         GraphChanged();
+        if (first && graphRegistry.TryGet(type, out var def) && def.EveryStep && selected is { } id && scene.GraphPath(id) == null) Attach();
         wire = null;
     }
 
@@ -33,7 +43,7 @@ internal sealed partial class EditorGame
     {
         ImGui.TextDisabled("Быстрый доступ   /   Для связи протяните линию от порта или нажмите на два порта по очереди.");
         int index = 0;
-        foreach (var key in new[] { "event.start", "event.ui", "branch", "variable.get", "scene.move", "message", "math.add" })
+        foreach (var key in new[] { "control.wasd", "control.tap", "ai.chase", "game.timer", "game.end", "event.start", "event.ui", "branch", "variable.get", "scene.move", "message", "math.add" })
         {
             if (index++ > 0 && ImGui.GetItemRectMax().X + 162 < viewMax.X) ImGui.SameLine();
             if (ActionButton(Catalog[key].Title, false, Catalog[key].Help))
@@ -110,7 +120,7 @@ internal sealed partial class EditorGame
             ImGui.SetNextItemWidth(290);
             ImGui.InputTextWithHint("##findNode", "Поиск по названию или разделу", ref nodeSearch, 80);
             ImGui.BeginChild("##list", new(300, Math.Min(380, viewportSize.Y * .52f)));
-            foreach (var group in Catalog.Where(p => (wire == null || MatchPort(p.Key) != null) && (p.Value.Title + " " + p.Value.Group + " " + p.Key).Contains(nodeSearch, StringComparison.OrdinalIgnoreCase)).GroupBy(p => p.Value.Group))
+            foreach (var group in Catalog.Where(p => (wire == null || MatchPort(p.Key) != null) && (p.Value.Title + " " + p.Value.Group + " " + p.Key + " " + p.Value.Help).Contains(nodeSearch, StringComparison.OrdinalIgnoreCase)).GroupBy(p => p.Value.Group))
             {
                 ImGui.SeparatorText(group.Key);
                 foreach (var (type, item) in group)
@@ -245,7 +255,7 @@ internal sealed partial class EditorGame
             V pos = OnScreen(new(n.X, n.Y)), size = new V(NodeWidth, Height(n)) * graphZoom;
             if (pos.X > viewMax.X || pos.Y > viewMax.Y || pos.X + size.X < viewMin.X || pos.Y + size.Y < viewMin.Y) continue;
             bool error = graphValidation.Diagnostics.Any(d => d.NodeId == n.Id);
-            int header = n.Type.StartsWith("event.") ? 0x73383B : n.Type == "branch" ? 0x503B4A :
+            int header = n.Type.StartsWith("control.") ? 0x245B63 : n.Type == "ai.chase" ? 0x85432E : n.Type.StartsWith("game.") ? 0x63446F : n.Type.StartsWith("event.") ? 0x73383B : n.Type == "branch" ? 0x503B4A :
                 n.Type.StartsWith("scene.") || n.Type is "message" or "invoke.action" ? 0x315644 : 0x26485F;
             draw.AddRectFilled(pos, pos + size, Ink(Surface), 6);
             draw.AddRectFilled(pos, pos + new V(size.X, 33 * graphZoom), Ink(header), 6);
@@ -272,6 +282,16 @@ internal sealed partial class EditorGame
                 if (n.Type == "variable.get") name = "";
                 if (n.Type == "event.ui") name = "Нажатие";
                 if (n.Type.StartsWith("constant.")) name = "";
+                if (!output && def.EveryStep && !graph.Connections.Any(c => c.ToNode == n.Id && c.ToPort == p.Id))
+                {
+                    if (p.Id == "prey")
+                    {
+                        name = EntityLabel(n, p);
+                        if (name.Length > 10) name = name[..9] + "…";
+                    }
+                    else if (p.Id == "bounded") name = n.Values.GetValueOrDefault(p.Id)?.GetValueKind() == System.Text.Json.JsonValueKind.True ? "Карта" : "Свободно";
+                    else name += "  " + n.Values.GetValueOrDefault(p.Id);
+                }
                 if (!output && n.Type.StartsWith("scene.") && n.Values.TryGetValue(p.Id, out var v) && !graph.Connections.Any(c => c.ToNode == n.Id && c.ToPort == p.Id))
                     name += "   " + v;
                 Label(point + new V(output ? -13 - ImGui.CalcTextSize(name).X : 13, -7) * graphZoom, name, Light);

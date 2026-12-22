@@ -8,7 +8,7 @@ namespace DespaiR.Editor;
 
 internal sealed partial class EditorGame
 {
-    private enum Dock { Resources, Console, History, Palette }
+    private enum Dock { Resources, Presets, Console, History, Palette }
     private Dock dock;
     private V viewMin, viewMax;
     private V ViewCenter => (viewMin + viewMax) / 2;
@@ -142,6 +142,7 @@ internal sealed partial class EditorGame
         }
         ImGui.End();
         DrawDialogs();
+        AnimationWindow();
     }
 
     private static void Splitter(string id, V pos, V size, Action<V> resize)
@@ -169,7 +170,7 @@ internal sealed partial class EditorGame
             ("Файл",T("Открыть сцену","Open scene"),"Ctrl+O",!isPlaying,() => Request(() => PathDialog(FileAction.Open))),
             ("Файл",T("Сохранить","Save"),"Ctrl+S",!isPlaying,() => Save()),
             ("Файл",T("Сохранить как…","Save as…"),"Ctrl+Shift+S",!isPlaying,() => PathDialog(FileAction.Save)),
-            ("Файл",T("Импорт PNG","Import PNG"),"",!isPlaying,() => PathDialog(FileAction.Import)),
+            ("Файл",T("Импорт PNG / Aseprite","Import PNG / Aseprite"),"",!isPlaying,() => PathDialog(FileAction.Import)),
             ("Файл",T("Выход","Exit"),"",true,() => Request(ExitEditor)),
             ("Правка",T("Отменить","Undo"),"Ctrl+Z",!isPlaying && CanUndo,Undo),
             ("Правка",T("Вернуть","Redo"),"Ctrl+Y",!isPlaying && CanRedo,Redo),
@@ -328,6 +329,20 @@ internal sealed partial class EditorGame
         PanelAt("##tools", new(viewMin.X, 127), new(width, 39), 0x24282D, false);
         ImGui.SetCursorPosY(5);
         if (graphPanel) GraphTools();
+        else if (gameView && playingGraphs is { } controls)
+        {
+            if (ActionButton("Заново  R")) RestartPlay();
+            if (controls.SecondsLeft is { } time)
+            {
+                ImGui.SameLine();
+                ImGui.TextColored(Rgb(time < 5 ? Accent : Green), $"{time:0.0} с");
+            }
+            ImGui.SameLine();
+            var hint = controls.HasKeyboard ? "WASD · Shift бег" : "";
+            if (controls.HasTap) hint += (hint.Length == 0 ? "" : "    ·    ") + "ЛКМ / ПКМ к точке";
+            if (controls.HasInteractions) hint += "    ·    E  Действие";
+            ImGui.TextDisabled(hint);
+        }
         else if (gameView) ImGui.TextDisabled(T("Предпросмотр игры", "Game preview"));
         else
         {

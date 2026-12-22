@@ -101,6 +101,12 @@ public partial class MainWindow
         all.Margin = new(0);
         all.VerticalAlignment = VerticalAlignment.Center;
         bar.Children.Add(all);
+        if (library.Settings.Trash.Count > 0)
+        {
+            var trash = ActionButton("Корзина", () => { page = "trash"; Render(); });
+            trash.Padding = new(8, 2, 8, 2);
+            controls.Children.Add(trash);
+        }
         var search = Field("Поиск проектов", query, compact ? 150 : 285);
         search.Margin = new(0);
         search.Background = Brushes.Transparent;
@@ -208,7 +214,10 @@ public partial class MainWindow
             launch.Background = Brushes.Transparent;
             AutomationName(launch, project.Name);
             Put(view, launch, 0);
-            Put(view, ProjectMenu(project), view.ColumnDefinitions.Count - 1);
+            var more = ProjectMenu(project);
+            launch.ContextMenu = more.ContextMenu;
+            cover.ContextMenu = more.ContextMenu;
+            Put(view, more, view.ColumnDefinitions.Count - 1);
             if (tiles)
             {
                 var body = new StackPanel();

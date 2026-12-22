@@ -1,0 +1,43 @@
+{
+  "frames": [
+    "Assets/Presets/DarkFantasy/Knight.png",
+    "Assets/Presets/DarkFantasy/Knight1.png",
+    "Assets/Presets/DarkFantasy/Knight2.png",
+    "Assets/Presets/DarkFantasy/Knight3.png",
+    "Assets/Presets/DarkFantasy/Knight4.png",
+    "Assets/Presets/DarkFantasy/Knight5.png",
+    "Assets/Presets/DarkFantasy/Knight6.png",
+    "Assets/Presets/DarkFantasy/Knight7.png",
+    "Assets/Presets/DarkFantasy/Knight8.png",
+    "Assets/Presets/DarkFantasy/Knight9.png"
+  ],
+  "durations": [
+    100,
+    100,
+    100,
+    100,
+    100,
+    100,
+    100,
+    100,
+    100,
+    100
+  ],
+  "idle": {
+    "first": 0,
+    "last": 1,
+    "fps": 2
+  },
+  "walk": {
+    "first": 2,
+    "last": 5,
+    "fps": 7
+  },
+  "run": {
+    "first": 6,
+    "last": 9,
+    "fps": 12
+  },
+  "faceMovement": true,
+  "runThreshold": 5.6
+}

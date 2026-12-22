@@ -7,6 +7,7 @@
     <ApplicationIcon>../DespaiR.Installer/assets/icon.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Shared/PlayInput.cs" Link="PlayInput.cs" />
     <None Update="Scenes/**/*.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Always" />
     <ProjectReference Include="../DespaiR.Core/DespaiR.Core.csproj" />
     <ProjectReference Include="../DespaiR.Graphics2D/DespaiR.Graphics2D.csproj" />

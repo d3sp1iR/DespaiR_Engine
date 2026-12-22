@@ -6,7 +6,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
+  <Import Project="../../src/DespaiR.Hub/ProjectTemplates.props" />
   <ItemGroup>
+    <Compile Include="../../src/Shared/ProjectLock.cs" Link="ProjectLock.cs" />
+    <Compile Include="../../src/DespaiR.Hub/ProjectLibrary.cs" Link="ProjectLibrary.cs" />
+    <Compile Include="../../src/DespaiR.Hub/ProjectActions.cs" Link="ProjectActions.cs" />
     <ProjectReference Include="../../src/DespaiR.Distribution/DespaiR.Distribution.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="xunit" Version="2.9.3" />

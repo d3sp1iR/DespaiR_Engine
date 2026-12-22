@@ -92,6 +92,32 @@ internal sealed partial class EditorGame
         ImGui.EndDisabled();
     }
 
+    private string EntityLabel(GraphNode node, GraphPort port)
+    {
+        if (!node.Values.TryGetValue(port.Id, out var value)) return port.Required ? "Выберите цель" : "Владелец";
+        return ulong.TryParse(value?.ToString(), out var id) && scene.Exists(new(id))
+            ? scene.GetName(new(id)) : "Объект удалён";
+    }
+
+    private void EntityField(GraphNode node, GraphPort port)
+    {
+        ImGui.TextDisabled(PortName(port));
+        ImGui.SetNextItemWidth(-1);
+        if (!ImGui.BeginCombo("##" + port.Id, EntityLabel(node, port))) return;
+        if (!port.Required && ImGui.Selectable("Владелец")) { node.Values.Remove(port.Id); GraphChanged(); }
+        foreach (var id in scene.EntityIds)
+        {
+            if (port.Id == "prey" && (scene.GraphPath(id) == CurrentGraph || id == selected && !scene.EntityIds.Any(e => scene.GraphPath(e) == CurrentGraph))) continue;
+            if (ImGui.Selectable($"{scene.GetName(id)}  ·  {id}"))
+            {
+                node.Values[port.Id] = id.ToString();
+                GraphChanged();
+            }
+        }
+        if (port.Required && scene.EntityCount < 2) ImGui.TextDisabled("Создайте второй объект на сцене.");
+        ImGui.EndCombo();
+    }
+
     private void GraphInspector()
     {
         if (active == null) return;
@@ -114,6 +140,11 @@ internal sealed partial class EditorGame
                     ImGui.EndCombo();
                 }
             }
+            if (n.Type == "event.interact")
+            {
+                EditValue("radius", "Радиус", n.Values.GetValueOrDefault("radius") ?? JsonValue.Create(1.7f), v => n.Values["radius"] = v);
+                EditValue("prompt", "Подсказка у объекта", n.Values.GetValueOrDefault("prompt"), v => n.Values["prompt"] = v);
+            }
             if (n.Type.StartsWith("constant.") || n.Type == "event.named")
             {
                 string key = n.Type == "event.named" ? "name" : "value";
@@ -122,7 +153,7 @@ internal sealed partial class EditorGame
             foreach (var p in Ports(n, GraphPortDirection.Input).Where(p => p.Type != GraphValueType.Exec))
             {
                 if (graph.Connections.Any(c => c.ToNode == n.Id && c.ToPort == p.Id)) continue;
-                if (p.Type == GraphValueType.EntityRef) { ImGui.TextDisabled("Цель по умолчанию — владелец"); continue; }
+                if (p.Type == GraphValueType.EntityRef) { EntityField(n, p); continue; }
                 JsonNode? fallback = p.Type switch { GraphValueType.Bool => JsonValue.Create(false), GraphValueType.Float => JsonValue.Create(0f), _ => null };
                 EditValue(p.Id, PortName(p), n.Values.GetValueOrDefault(p.Id) ?? fallback, v => n.Values[p.Id] = v);
             }
@@ -152,7 +183,7 @@ internal sealed partial class EditorGame
         ImGui.EndDisabled();
         ImGui.SeparatorText("Проверка графа");
         if (graphValidation.IsValid && graphRun?.Success != false)
-            ImGui.TextColored(Rgb(Green), graph.Nodes.Any(node => node.Type.StartsWith("event.")) ? "Связи корректны" : "Добавьте событие");
+            ImGui.TextColored(Rgb(Green), graph.Nodes.Any(node => graphRegistry.TryGet(node.Type, out var def) && def.IsEvent) ? "Связи корректны" : "Добавьте событие");
         else Diagnostics();
         if (graphRun != null) ImGui.TextDisabled($"Пройдено узлов: {graphRun.Trace.Count}");
     }

@@ -4,7 +4,7 @@ var launch = EditorLaunch.TryParse(args);
 if (launch.Error is not null) HubLaunch.Report(launch.Error);
 
 using var projectLock = OperatingSystem.IsWindows() && launch is { ProjectPath: { } path, Error: null }
-    ? HubLaunch.LockProject(path) : null;
+    ? DespaiR.ProjectLock.Open(path) : null;
 if (projectLock is not null)
 {
     bool acquired;

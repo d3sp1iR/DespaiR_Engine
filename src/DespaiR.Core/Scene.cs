@@ -30,10 +30,12 @@ public readonly record struct MoveEntityCommand(EntityId Entity, Vector2 Delta) 
     public void Execute(Scene scene, TimeSpan elapsed) => scene.Translate(Entity, Delta);
 }
 
-public sealed record SpriteAppearance(string? Image = null, float Rotation = 0, float Scale = 1, bool Hidden = false, bool Locked = false)
+public sealed record SpriteAppearance(string? Image = null, float Rotation = 0, float Scale = 1, bool Hidden = false, bool Locked = false, int Layer = 0, SpriteAnimation? Animation = null, Collider2D? Collider = null)
 {
-    internal void Validate()
+    public void Validate()
     {
+        Animation?.Validate();
+        Collider?.Validate();
         if (!float.IsFinite(Rotation) || !float.IsFinite(Scale) || Scale <= 0 ||
             (Image is not null && (string.IsNullOrWhiteSpace(Image) || Image.Contains(':') || Image.Contains('\\')
                 || Image.Split('/').Any(part => part is "" or "." or "..") || !Image.EndsWith(".png", StringComparison.OrdinalIgnoreCase))))
@@ -45,7 +47,7 @@ public sealed record SpriteAppearance(string? Image = null, float Rotation = 0, 
 /// A small, graphics-independent scene model. Entity IDs are never reused during
 /// the lifetime of a scene, including after an entity is destroyed.
 /// </summary>
-public sealed class Scene
+public sealed partial class Scene
 {
     private readonly Dictionary<EntityId, SpriteAppearance> appearances = [];
     private readonly Dictionary<EntityId, string> graphs = [];
