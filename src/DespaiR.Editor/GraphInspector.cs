@@ -7,15 +7,6 @@ namespace DespaiR.Editor;
 
 internal sealed partial class EditorGame
 {
-    private void DuplicateNode()
-    {
-        if (selectedGraphNode is not { } n || isPlaying) return;
-        var copy = AddNode(n.Type, new(n.X + 32, n.Y + 60));
-        copy.Values = n.Values.ToDictionary(p => p.Key, p => p.Value?.DeepClone());
-        copy.Name = n.Name;
-        GraphChanged();
-    }
-
     private void EditValue(string key, string name, JsonNode? current, Action<JsonNode> set)
     {
         ImGui.PushID(key);
@@ -83,6 +74,7 @@ internal sealed partial class EditorGame
                 }
             ImGui.EndDisabled(); ImGui.EndPopup();
         }
+        FragmentLibrary();
         ImGui.SeparatorText("Графы");
         foreach (var tab in tabs.Values.ToArray())
             if (ImGui.Selectable(Path.GetFileName(tab.File) + (tab.Dirty ? " *" : "") + "##" + tab.File, tab == active)) SwitchGraph(tab);
@@ -124,6 +116,7 @@ internal sealed partial class EditorGame
         ImGui.BeginDisabled(isPlaying);
         if (selectedGraphNode is { } n)
         {
+            if (marked.Count > 1) ImGui.TextWrapped($"Выбрано узлов   {marked.Count}. Поля ниже относятся к активному узлу.");
             ImGui.PushID(n.Id);
             var name = n.Name;
             ImGui.SetNextItemWidth(-1);

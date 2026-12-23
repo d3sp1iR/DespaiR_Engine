@@ -55,7 +55,6 @@ internal sealed partial class EditorGame : Game
     private GraphRunResult? graphRun;
     private readonly GraphNodeRegistry graphRegistry = GraphNodeRegistry.CreateDefault();
     private bool graphPanel;
-    private GraphNode? selectedGraphNode;
     private int uiClicks;
 
     public EditorGame(string? projectPath, string? launchError)
@@ -256,7 +255,7 @@ internal sealed partial class EditorGame : Game
     {
         CancelGesture();
         animationOwner = null;
-        tabs.Clear(); active = null;
+        tabs.Clear(); active = null; selectedGraphNode = null; nodeClipboard = null; ResetWiring();
         scene = replacement;
         history = new SceneHistory(scene);
         savedRevision = null;

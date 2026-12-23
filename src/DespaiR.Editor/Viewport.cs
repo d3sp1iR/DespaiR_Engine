@@ -159,6 +159,11 @@ internal sealed partial class EditorGame
                 if (Press(Keys.F)) fitGraph = true;
                 if (!isPlaying)
                 {
+                    if (active == null) return;
+                    if (io.KeyCtrl && Press(Keys.A)) SelectNodes(graph.Nodes);
+                    if (io.KeyCtrl && Press(Keys.C)) CopyNodes();
+                    if (io.KeyCtrl && Press(Keys.V)) PasteNodes();
+                    if (io.KeyCtrl && Press(Keys.X)) { CopyNodes(); DeleteNode(); }
                     if (Press(Keys.Delete)) DeleteNode();
                     if (io.KeyCtrl && Press(Keys.D)) DuplicateNode();
                     if (io.KeyCtrl && Press(Keys.Z)) Undo();

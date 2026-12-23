@@ -308,16 +308,10 @@ internal sealed partial class EditorGame
         }
         float y = graph.Nodes.Count == 0 ? 0 : graph.Nodes.Max(n => n.Y + Height(n)) + 90;
         float x = graph.Nodes.Count == 0 ? 0 : graph.Nodes.Min(n => n.X);
-        var ids = fragment.Nodes.ToDictionary(n => n.Id, _ => Guid.NewGuid().ToString("N"));
-        foreach (var n in fragment.Nodes)
-        {
-            n.Id = ids[n.Id];
-            n.X += x; n.Y += y;
-            graph.Nodes.Add(n);
-        }
-        foreach (var edge in fragment.Connections)
-            graph.Connect(ids[edge.FromNode], edge.FromPort, ids[edge.ToNode], edge.ToPort);
-        selectedGraphNode = focus;
+        int index = fragment.Nodes.IndexOf(focus);
+        var added = GraphFragments.Insert(graph, fragment, x, y);
+        SelectNodes(added);
+        primaryNode = added[index];
         ResetWiring();
         GraphChanged();
         fitGraph = true;

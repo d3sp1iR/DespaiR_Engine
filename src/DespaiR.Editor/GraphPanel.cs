@@ -54,7 +54,7 @@ internal sealed partial class EditorGame
         }
         ImGui.TextDisabled("Треугольники задают порядок действий. Круги передают значения. ПКМ по порту удаляет его связи.");
     }
-    private void ResetWiring() { wire = null; grabbed = null; }
+    private void ResetWiring() { wire = null; grabbed = null; boxOrigin = null; previousMarks = []; }
     private V ToCanvas(V point) => (point - viewMin - pan) / graphZoom;
     private V OnScreen(V point) => viewMin + pan + point * graphZoom;
     private const float NodeWidth = 200;
@@ -142,7 +142,7 @@ internal sealed partial class EditorGame
     private void DeleteNode()
     {
         if (selectedGraphNode == null || isPlaying) return;
-        graph.RemoveNode(selectedGraphNode.Id);
+        foreach (var n in marked) graph.RemoveNode(n.Id);
         selectedGraphNode = null;
         ResetWiring();
         GraphChanged();
@@ -167,9 +167,18 @@ internal sealed partial class EditorGame
         var pos = ToCanvas(mouse);
         if (!IsActive) { ResetWiring(); return; }
         if (ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopup)) return;
+        if (boxOrigin != null) { BoxSelection(pos); return; }
         if (grabbed is { } node)
         {
-            if (ImGui.IsMouseDown(0)) { node.X = pos.X - grabOffset.X; node.Y = pos.Y - grabOffset.Y; }
+            if (ImGui.IsMouseDown(0))
+            {
+                if (ImGui.IsMouseDragging(0))
+                {
+                    var distance = pos - grabOffset - new V(node.X, node.Y);
+                    foreach (var n in marked) { n.X += distance.X; n.Y += distance.Y; }
+                }
+                return;
+            }
             else { grabbed = null; GraphChanged(); }
         }
         if (!ImGui.IsWindowHovered()) { if (ImGui.IsMouseReleased(0)) wire = null; return; }
@@ -203,14 +212,34 @@ internal sealed partial class EditorGame
                 }
             var rel = pos - new V(n.X, n.Y);
             if (rel.X < 0 || rel.X > NodeWidth || rel.Y < 0 || rel.Y > Height(n)) continue;
-            if (click || rightClick) { selectedGraphNode = n; wire = null; graphNote = ""; }
+            if (click || rightClick)
+            {
+                wire = null; graphNote = "";
+                if (click && (io.KeyCtrl || io.KeyShift))
+                {
+                    if (!marked.Add(n)) { marked.Remove(n); primaryNode = marked.LastOrDefault(); return; }
+                }
+                else if (!marked.Contains(n)) marked.Clear();
+                marked.Add(n);
+                primaryNode = n;
+            }
             if (click) { grabbed = n; grabOffset = rel; }
             if (rightClick) ImGui.OpenPopup("##nodeActions");
             if (release) wire = null;
             return;
         }
         if (release) { addPoint = pos; openLibrary = true; return; }
-        if (click || rightClick) { wire = null; selectedGraphNode = null; graphNote = ""; }
+        if (click || rightClick)
+        {
+            wire = null; graphNote = "";
+            if (click)
+            {
+                boxOrigin = pos;
+                previousMarks = io.KeyCtrl || io.KeyShift ? marked.ToArray() : [];
+                SelectNodes(previousMarks);
+            }
+            else selectedGraphNode = null;
+        }
         if (rightClick) { addPoint = pos; openLibrary = true; }
     }
 
@@ -227,6 +256,7 @@ internal sealed partial class EditorGame
         CanvasInput();
         if (ImGui.BeginPopup("##nodeActions"))
         {
+            if (ImGui.MenuItem("Копировать", "Ctrl+C")) CopyNodes();
             if (ImGui.MenuItem("Дублировать", "Ctrl+D")) DuplicateNode();
             if (ImGui.MenuItem("Удалить", "Del")) DeleteNode();
             ImGui.EndPopup();
@@ -260,7 +290,7 @@ internal sealed partial class EditorGame
                 n.Type.StartsWith("scene.") || n.Type is "message" or "invoke.action" ? 0x315644 : 0x26485F;
             draw.AddRectFilled(pos, pos + size, Ink(Surface), 6);
             draw.AddRectFilled(pos, pos + new V(size.X, 33 * graphZoom), Ink(header), 6);
-            draw.AddRect(pos, pos + size, Ink(error || selectedGraphNode == n ? Accent : graphRun?.Trace.Contains(n.Id) == true ? Green : 0x48515B), 6, 0, error || selectedGraphNode == n ? 2 : 1);
+            draw.AddRect(pos, pos + size, Ink(error || marked.Contains(n) ? Accent : graphRun?.Trace.Contains(n.Id) == true ? Green : 0x48515B), 6, 0, error || marked.Contains(n) ? 2 : 1);
             draw.PushClipRect(pos, pos + size, true);
             void Label(V at, string text, int color) => draw.AddText(ImGui.GetFont(), 15 * graphZoom, at, Ink(color), text);
             Label(pos + new V(12, 9) * graphZoom, Title(n), Light);
@@ -315,7 +345,15 @@ internal sealed partial class EditorGame
             ImGui.SameLine();
             if (ActionButton("+ Первый узел", false, null, 155)) { openLibrary = true; addPoint = ToCanvas(ViewCenter) - new V(95, 42); }
         }
-        var hint = graphNote != "" ? graphNote : "ПКМ  Добавить узел      Колесо  Масштаб      Средняя кнопка  Панорама      F  Весь граф";
+        if (boxOrigin is { } boxStart)
+        {
+            var p = OnScreen(boxStart); var q = ImGui.GetMousePos();
+            draw.AddRectFilled(V.Min(p, q), V.Max(p, q), 0x33565CE7);
+            draw.AddRect(V.Min(p, q), V.Max(p, q), Ink(Accent));
+        }
+        var hint = graphNote != "" ? graphNote : marked.Count > 1 ?
+            $"Выбрано узлов   {marked.Count}      Ctrl+C  Копировать      Ctrl+D  Дублировать      Del  Удалить" :
+            "ПКМ  Добавить     Рамка или Ctrl + щелчок  Выбрать     Колесо  Масштаб     F  Весь граф";
         var corner = new V(viewMin.X + 9, viewMax.Y - 31);
         draw.AddRectFilled(corner, new(viewMax.X - 9, viewMax.Y - 5), Ink(Surface), 4);
         draw.AddText(corner + new V(8, 5), Ink(graphNote == "" ? Muted : Light), hint);
