@@ -129,7 +129,15 @@ internal sealed partial class EditorGame
             ImGui.SetNextItemWidth(-1);
             if (ImGui.InputTextWithHint("##title", Title(n), ref name, 80)) { n.Name = name; active.Editing = true; }
             if (ImGui.IsItemDeactivatedAfterEdit()) GraphChanged();
-            if (Catalog.TryGetValue(n.Type, out var meta)) ImGui.TextWrapped(meta.Help);
+            if (Catalog.TryGetValue(n.Type, out var meta))
+            {
+                if (Title(n) != meta.Title) ImGui.TextColored(Rgb(Green), meta.Title);
+                ImGui.TextWrapped(meta.Help);
+            }
+            if (graphRun != null)
+                foreach (var output in Ports(n, GraphPortDirection.Output))
+                    if (graphRun.Outputs.TryGetValue($"{n.Id}.{output.Id}", out var value))
+                        ImGui.TextWrapped($"{PortName(output)}   /   {value}");
             if (n.Type.StartsWith("variable."))
             {
                 ImGui.SetNextItemWidth(-1);
@@ -153,6 +161,7 @@ internal sealed partial class EditorGame
             foreach (var p in Ports(n, GraphPortDirection.Input).Where(p => p.Type != GraphValueType.Exec))
             {
                 if (graph.Connections.Any(c => c.ToNode == n.Id && c.ToPort == p.Id)) continue;
+                if (p.Type == GraphValueType.Vector2) { ImGui.TextWrapped(PortName(p) + "   /   подключите выход XY"); continue; }
                 if (p.Type == GraphValueType.EntityRef) { EntityField(n, p); continue; }
                 JsonNode? fallback = p.Type switch { GraphValueType.Bool => JsonValue.Create(false), GraphValueType.Float => JsonValue.Create(0f), _ => null };
                 EditValue(p.Id, PortName(p), n.Values.GetValueOrDefault(p.Id) ?? fallback, v => n.Values[p.Id] = v);

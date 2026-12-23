@@ -2,10 +2,183 @@
   "Version": 1,
   "Id": "cat-mouse-npc",
   "Nodes": [
-    { "Id": "follow", "Type": "ai.chase", "X": 0, "Y": 0, "Values": { "prey": "1", "speed": 3.15, "radius": 0.88 } },
-    { "Id": "lose", "Type": "game.end", "X": 300, "Y": 0, "Values": { "text": "Кот поймал мышку!" } }
+    {
+      "Id": "tick",
+      "Type": "event.step",
+      "X": 500,
+      "Y": 0,
+      "Name": "",
+      "Values": {}
+    },
+    {
+      "Id": "target",
+      "Type": "scene.read",
+      "X": 0,
+      "Y": 122,
+      "Name": "Позиция цели",
+      "Values": {
+        "target": "1"
+      }
+    },
+    {
+      "Id": "self",
+      "Type": "scene.read",
+      "X": 0,
+      "Y": 244,
+      "Name": "Своя позиция",
+      "Values": {}
+    },
+    {
+      "Id": "diff",
+      "Type": "vector.subtract",
+      "X": 245,
+      "Y": 142,
+      "Name": "Вектор к цели",
+      "Values": {}
+    },
+    {
+      "Id": "length",
+      "Type": "vector.length",
+      "X": 500,
+      "Y": 122,
+      "Name": "Расстояние",
+      "Values": {}
+    },
+    {
+      "Id": "near",
+      "Type": "compare.less",
+      "X": 750,
+      "Y": 125,
+      "Name": "Ближе радиуса?",
+      "Values": {
+        "b": 0.88
+      }
+    },
+    {
+      "Id": "branch",
+      "Type": "branch",
+      "X": 1000,
+      "Y": 0,
+      "Name": "Цель рядом?",
+      "Values": {}
+    },
+    {
+      "Id": "lose",
+      "Type": "game.end",
+      "X": 1260,
+      "Y": 0,
+      "Name": "Поражение",
+      "Values": {
+        "text": "Кот поймал мышку!"
+      }
+    },
+    {
+      "Id": "dt",
+      "Type": "time.delta",
+      "X": 245,
+      "Y": 364,
+      "Name": "",
+      "Values": {}
+    },
+    {
+      "Id": "step",
+      "Type": "math.multiply",
+      "X": 500,
+      "Y": 350,
+      "Name": "Скорость x время",
+      "Values": {
+        "a": 3.15
+      }
+    },
+    {
+      "Id": "limit",
+      "Type": "vector.limit",
+      "X": 750,
+      "Y": 308,
+      "Name": "Шаг к цели",
+      "Values": {}
+    },
+    {
+      "Id": "move",
+      "Type": "motion.offset",
+      "X": 1260,
+      "Y": 235,
+      "Name": "Двигаться",
+      "Values": {}
+    }
   ],
   "Connections": [
-    { "FromNode": "follow", "FromPort": "caught", "ToNode": "lose", "ToPort": "exec" }
+    {
+      "FromNode": "tick",
+      "FromPort": "exec",
+      "ToNode": "branch",
+      "ToPort": "exec"
+    },
+    {
+      "FromNode": "target",
+      "FromPort": "result",
+      "ToNode": "diff",
+      "ToPort": "a"
+    },
+    {
+      "FromNode": "self",
+      "FromPort": "result",
+      "ToNode": "diff",
+      "ToPort": "b"
+    },
+    {
+      "FromNode": "diff",
+      "FromPort": "result",
+      "ToNode": "length",
+      "ToPort": "vector"
+    },
+    {
+      "FromNode": "length",
+      "FromPort": "result",
+      "ToNode": "near",
+      "ToPort": "a"
+    },
+    {
+      "FromNode": "near",
+      "FromPort": "result",
+      "ToNode": "branch",
+      "ToPort": "condition"
+    },
+    {
+      "FromNode": "branch",
+      "FromPort": "true",
+      "ToNode": "lose",
+      "ToPort": "exec"
+    },
+    {
+      "FromNode": "branch",
+      "FromPort": "false",
+      "ToNode": "move",
+      "ToPort": "exec"
+    },
+    {
+      "FromNode": "diff",
+      "FromPort": "result",
+      "ToNode": "limit",
+      "ToPort": "vector"
+    },
+    {
+      "FromNode": "dt",
+      "FromPort": "result",
+      "ToNode": "step",
+      "ToPort": "b"
+    },
+    {
+      "FromNode": "step",
+      "FromPort": "result",
+      "ToNode": "limit",
+      "ToPort": "limit"
+    },
+    {
+      "FromNode": "limit",
+      "FromPort": "result",
+      "ToNode": "move",
+      "ToPort": "delta"
+    }
   ]
 }

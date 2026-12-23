@@ -37,6 +37,7 @@ public sealed class GraphInterpreter(GraphNodeRegistry? registry = null)
         GraphValueType.Float => value.Deserialize<double>(),
         GraphValueType.Int => value.Deserialize<int>(),
         GraphValueType.String => value.Deserialize<string>(),
+        GraphValueType.Vector2 => throw new InvalidDataException("Подключите вектор к входу."),
         GraphValueType.EntityRef => new EntityId(ulong.Parse(value.ToString())),
         _ => value.GetValueKind() switch
         {
@@ -149,6 +150,16 @@ public sealed class GraphInstance
                 break;
             case "variable.set": ctx.Variables[node.Values["key"]!.ToString()] = input["value"]; break;
             case "message": ctx.Message?.Invoke(input["text"]?.ToString() ?? ""); break;
+            case "motion.offset":
+                if (ctx.Scene is not { } world || (input.GetValueOrDefault("target") ?? ctx.Owner) is not EntityId body || !world.Exists(body))
+                    throw new InvalidOperationException("Выберите объект для движения.");
+                if (!world.Active(body)) break;
+                var point = world.GetPositionValue(body) + (Vector2)input["delta"]!;
+                if (!float.IsFinite(point.X) || !float.IsFinite(point.Y)) throw new InvalidDataException("Недопустимое смещение.");
+                if (input.GetValueOrDefault("bounded") is true)
+                    point = Vector2.Clamp(point, Vector2.Zero, new(world.TileMap.Width - 1, world.TileMap.Height - 1));
+                world.MoveWithCollisions(body, point);
+                break;
             case "scene.visible":
             case "scene.move":
             case "scene.position":
@@ -192,6 +203,7 @@ public sealed class GraphInstance
                         pure.Clear();
                         if (!registry.TryGet(node.Type, out var def)) throw new InvalidDataException(node.Type);
                         var input = Inputs(node, def, 0);
+                        foreach (var (address, value) in pure) output[$"{address.Item1}.{address.Item2}"] = value;
                         if (def.Evaluate != null)
                             foreach (var pair in def.Evaluate(ctx, node, input)) results[(node.Id, pair.Key)] = pair.Value;
                         var exit = Execute(node, input);
@@ -246,12 +258,12 @@ public sealed class SceneGraphs
         Animator.Tick(scene, 0);
         foreach (var id in scene.EntityIds)
         {
-            if (scene.GraphPath(id) is not { } path) continue;
+            if (!scene.Active(id) || scene.GraphPath(id) is not { } path) continue;
             var doc = load(path);
             var report = doc.Validate(registry);
             if (!report.IsValid) throw new InvalidDataException($"{path}: {report.Diagnostics[0].Message}");
             instances.Add(id, new(doc, registry, new() { Owner = id, Scene = scene, Message = message, Inventory = inventory }));
-            if (doc.Nodes.Any(n => n.Type is "control.wasd" or "control.tap")) players.Add(id);
+            if (doc.Nodes.Any(n => n.Type is "control.wasd" or "input.axes" or "control.tap")) players.Add(id);
             if (doc.Nodes.FirstOrDefault(n => n.Type == "event.interact") is { } interaction)
             {
                 var radius = interaction.Values.GetValueOrDefault("radius")?.Deserialize<float>() ?? 1.7f;
@@ -259,10 +271,10 @@ public sealed class SceneGraphs
             }
             if (doc.Nodes.Any(n => n.Type == "event.trigger")) sensors.Add(id);
             HasButton |= doc.Nodes.Any(n => n.Type == "event.ui");
-            HasKeyboard |= doc.Nodes.Any(n => n.Type == "control.wasd");
+            HasKeyboard |= doc.Nodes.Any(n => n.Type is "control.wasd" or "input.axes");
             HasTap |= doc.Nodes.Any(n => n.Type == "control.tap");
             var gameplay = instances[id].Context.Gameplay;
-            gameplay.HasKeyboard = doc.Nodes.Any(n => n.Type == "control.wasd");
+            gameplay.HasKeyboard = doc.Nodes.Any(n => n.Type is "control.wasd" or "input.axes");
             gameplay.Delta = delta;
             foreach (var node in doc.Nodes.Where(n => n.Type == "ai.chase"))
             {
@@ -324,7 +336,7 @@ public sealed class SceneGraphs
                 if (!scene.Exists(owner) || scene.Appearance(owner).Collider is not { Enabled: true } sensor) continue;
                 foreach (var id in scene.EntityIds)
                 {
-                    if (id == owner || scene.Appearance(id).Collider is not { } other || !(sensor.Trigger || other.Trigger)) continue;
+                    if (id == owner || !scene.Active(id) || scene.Appearance(id).Collider is not { } other || !(sensor.Trigger || other.Trigger)) continue;
                     if (!sensor.Overlaps(scene.GetPositionValue(owner), other, scene.GetPositionValue(id))) continue;
                     next.Add((owner, id));
                     if (!contacts.Contains((owner, id))) Send("event.trigger", owner);

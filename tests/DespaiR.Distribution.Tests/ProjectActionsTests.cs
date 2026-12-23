@@ -23,6 +23,22 @@ public sealed class ProjectActionsTests : IDisposable
         Assert.True(File.Exists(Path.Combine(folder, "Scenes/start.scene.json")));
     }
 
+    [Theory]
+    [InlineData("0.1.13", 2, 18)]
+    [InlineData("0.1.14", 3, 23)]
+    public void OutpostUsesHierarchyOnlyWithCompatibleEditor(string version, int format, int count)
+    {
+        string folder = Path.Combine(Projects, "Outpost");
+        Library.Create(folder, "Outpost", version, false, null, ProjectTemplate.Outpost);
+        using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "Scenes/start.scene.json")));
+        Assert.Equal(format, json.RootElement.GetProperty("version").GetInt32());
+        var nodes = json.RootElement.GetProperty("entities");
+        Assert.Equal(count, nodes.GetArrayLength());
+        Assert.Equal(format == 3, nodes[0].TryGetProperty("parent", out _));
+        var player = File.ReadAllText(Path.Combine(folder, "Graphs/Player.drgraph"));
+        Assert.Equal(format == 3, player.Contains("input.axes"));
+    }
+
     [Fact]
     public void RenamePinDuplicateAndRestorePreserveFiles()
     {

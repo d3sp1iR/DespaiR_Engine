@@ -3,7 +3,7 @@ using System.Numerics;
 namespace DespaiR.Core;
 
 /// <summary>Provides undoable scene edits without any dependency on a window or editor UI.</summary>
-public sealed class SceneHistory
+public sealed partial class SceneHistory
 {
     private readonly List<IHistoryOperation> undo = [];
     private readonly List<IHistoryOperation> redo = [];
@@ -21,7 +21,9 @@ public sealed class SceneHistory
     public IEnumerable<string> Steps => undo.Select(operation => operation switch
     {
         CreateOperation => "Создание объекта",
-        DeleteOperation => "Удаление объекта",
+        BranchOperation branch => branch.Label ?? (branch.Created ? "Дублирование" : "Удаление"),
+        PlaceOperation => "Перенос в иерархии",
+        ActiveOperation => "Активность в игре",
         MoveOperation => "Перемещение",
         RenameOperation => "Переименование",
         TileStrokeOperation => "Рисование плиток",
@@ -88,12 +90,10 @@ public sealed class SceneHistory
     public bool DeleteEntity(EntityId entity, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!Scene.TryGetPosition(entity, out var position)) return false;
-        var name = Scene.GetName(entity);
-        var appearance = Scene.Appearance(entity);
-        var graph = Scene.GraphPath(entity);
+        if (!Scene.Exists(entity)) return false;
+        var operation = CaptureBranch(entity, false);
         Scene.DestroyEntity(entity);
-        undo.Add(new DeleteOperation(entity, position.Value, name, appearance, graph));
+        undo.Add(operation);
         redo.Clear();
         return true;
     }
@@ -116,7 +116,7 @@ public sealed class SceneHistory
     {
         cancellationToken.ThrowIfCancellationRequested();
         var copy = Scene.DuplicateEntity(entity);
-        undo.Add(new CreateOperation(copy, Scene.GetPositionValue(copy), Scene.GetName(copy), Scene.Appearance(copy), Scene.GraphPath(copy)));
+        undo.Add(CaptureBranch(copy, true));
         redo.Clear();
         return copy;
     }
@@ -222,22 +222,6 @@ public sealed class SceneHistory
             scene.SetAppearance(id, Appearance);
             scene.SetGraph(id, Graph);
             return new CreateOperation(id, Position, scene.GetName(id), Appearance, Graph);
-        }
-    }
-
-    private sealed record DeleteOperation(EntityId Entity, Vector2 Position, string Name, SpriteAppearance Appearance, string? Graph) : IHistoryOperation
-    {
-        public void Undo(Scene scene) { scene.RestoreEntity(Entity, Position); scene.SetName(Entity, Name); scene.SetAppearance(Entity, Appearance); scene.SetGraph(Entity, Graph); }
-        public void Redo(Scene scene) => scene.DestroyEntity(Entity);
-        public IHistoryOperation Repeat(Scene scene)
-        {
-            if (!scene.TryGetPosition(Entity, out var current))
-                throw new InvalidOperationException($"Entity {Entity} does not exist.");
-            var name = scene.GetName(Entity);
-            var appearance = scene.Appearance(Entity);
-            var graph = scene.GraphPath(Entity);
-            scene.DestroyEntity(Entity);
-            return new DeleteOperation(Entity, current.Value, name, appearance, graph);
         }
     }
 

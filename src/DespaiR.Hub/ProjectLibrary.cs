@@ -73,6 +73,23 @@ public sealed partial class ProjectLibrary(string? profileDirectory = null)
                 foreach (var resource in typeof(ProjectLibrary).Assembly.GetManifestResourceNames().Where(r => r.StartsWith(prefix, StringComparison.Ordinal)))
                     Extract(resource, resource[prefix.Length..].Replace('\\', '/'));
                 if (!File.Exists(Path.Combine(stage, scene))) throw new IOException("В шаблоне нет стартовой сцены.");
+                if (selected < new Version(0, 1, 14))
+                    foreach (var legacyGraph in template == ProjectTemplate.CatMouse ? new[] { "Cat", "Mouse" } : new[] { "Player" })
+                        Extract($"Legacy013/{legacyGraph}.drgraph", $"Graphs/{legacyGraph}.drgraph");
+                // The previous editor understands the same world poses, but only flat scenes.
+                if (template == ProjectTemplate.Outpost && selected < new Version(0, 1, 14))
+                {
+                    var file = Path.Combine(stage, scene);
+                    var data = JsonNode.Parse(File.ReadAllText(file))!.AsObject();
+                    var nodes = data["entities"]!.AsArray();
+                    foreach (var node in nodes.OfType<JsonObject>().ToArray())
+                    {
+                        if (node["group"]?.GetValue<bool>() == true) nodes.Remove(node);
+                        else node.Remove("parent");
+                    }
+                    data["version"] = 2;
+                    File.WriteAllText(file, data.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+                }
             }
             else if (template == ProjectTemplate.Branch)
             {

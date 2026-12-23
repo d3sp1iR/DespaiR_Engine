@@ -3,20 +3,80 @@
   "Id": "outpost-Player",
   "Nodes": [
     {
-      "Id": "walk",
-      "Type": "control.wasd",
-      "X": 0,
+      "Id": "tick",
+      "Type": "event.step",
+      "X": 500,
       "Y": 0,
+      "Name": "",
+      "Values": {}
+    },
+    {
+      "Id": "input",
+      "Type": "input.axes",
+      "X": 0,
+      "Y": 130,
+      "Name": "Клавиши и Shift",
+      "Values": {}
+    },
+    {
+      "Id": "normal",
+      "Type": "vector.normalize",
+      "X": 250,
+      "Y": 120,
+      "Name": "Направление",
+      "Values": {}
+    },
+    {
+      "Id": "speed",
+      "Type": "select.number",
+      "X": 250,
+      "Y": 250,
+      "Name": "Бег / ходьба",
       "Values": {
-        "speed": 4,
+        "a": 6.8,
+        "b": 4
+      }
+    },
+    {
+      "Id": "dt",
+      "Type": "time.delta",
+      "X": 250,
+      "Y": 445,
+      "Name": "",
+      "Values": {}
+    },
+    {
+      "Id": "step",
+      "Type": "math.multiply",
+      "X": 500,
+      "Y": 290,
+      "Name": "Скорость x время",
+      "Values": {}
+    },
+    {
+      "Id": "offset",
+      "Type": "vector.scale",
+      "X": 760,
+      "Y": 160,
+      "Name": "Смещение за шаг",
+      "Values": {}
+    },
+    {
+      "Id": "walk",
+      "Type": "motion.offset",
+      "X": 1020,
+      "Y": 0,
+      "Name": "Двигаться",
+      "Values": {
         "bounded": true
       }
     },
     {
-      "Id": "click",
+      "Id": "tap",
       "Type": "control.tap",
-      "X": 270,
-      "Y": 0,
+      "X": 0,
+      "Y": 345,
+      "Name": "Путь по щелчку",
       "Values": {
         "speed": 4,
         "bounded": true
@@ -25,21 +85,71 @@
     {
       "Id": "start",
       "Type": "event.start",
-      "X": 0,
-      "Y": 170,
+      "X": 760,
+      "Y": 412,
+      "Name": "",
       "Values": {}
     },
     {
       "Id": "intro",
       "Type": "message",
-      "X": 270,
-      "Y": 170,
+      "X": 1020,
+      "Y": 412,
+      "Name": "",
       "Values": {
         "text": "Подойдите к смотрителю в фиолетовом плаще и нажмите E."
       }
     }
   ],
   "Connections": [
+    {
+      "FromNode": "tick",
+      "FromPort": "exec",
+      "ToNode": "walk",
+      "ToPort": "exec"
+    },
+    {
+      "FromNode": "input",
+      "FromPort": "vector",
+      "ToNode": "normal",
+      "ToPort": "vector"
+    },
+    {
+      "FromNode": "input",
+      "FromPort": "run",
+      "ToNode": "speed",
+      "ToPort": "condition"
+    },
+    {
+      "FromNode": "speed",
+      "FromPort": "result",
+      "ToNode": "step",
+      "ToPort": "a"
+    },
+    {
+      "FromNode": "dt",
+      "FromPort": "result",
+      "ToNode": "step",
+      "ToPort": "b"
+    },
+    {
+      "FromNode": "normal",
+      "FromPort": "result",
+      "ToNode": "offset",
+      "ToPort": "vector"
+    },
+    {
+      "FromNode": "step",
+      "FromPort": "result",
+      "ToNode": "offset",
+      "ToPort": "factor"
+    },
+    {
+      "FromNode": "offset",
+      "FromPort": "result",
+      "ToNode": "walk",
+      "ToPort": "delta"
+    },
     {
       "FromNode": "start",
       "FromPort": "exec",

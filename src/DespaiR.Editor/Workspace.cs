@@ -106,7 +106,7 @@ internal sealed partial class EditorGame
         DrawToolbar();
         if (left > 0)
         {
-            PanelAt("##hierarchy", new(0, 90), new(left, viewMax.Y - 90));
+            PanelAt("##hierarchy", new(0, 90), new(left, viewMax.Y - 90), scroll: graphPanel);
             if (graphPanel) GraphSidebar(); else Hierarchy();
             ImGui.End();
             Splitter("left", new(left - 1, 90), new(5, viewMax.Y - 90), d => leftWidth = left + d.X);
@@ -142,6 +142,7 @@ internal sealed partial class EditorGame
         }
         ImGui.End();
         DrawDialogs();
+        DeleteDialog();
         AnimationWindow();
     }
 
@@ -179,7 +180,8 @@ internal sealed partial class EditorGame
             ("Объект",T("Копировать","Copy"),"Ctrl+C",selection.Count!=0,CopySelection),
             ("Объект",T("Вставить","Paste"),"Ctrl+V",!isPlaying && clipboard.Count!=0,Paste),
             ("Объект",T("Дублировать","Duplicate"),"Ctrl+D",CanEdit,Duplicate),
-            ("Объект",T("Удалить","Delete"),"Del",CanEdit,DeleteSelected),
+            ("Объект",T("Сгруппировать","Group"),"Ctrl+G",CanEdit && !graphPanel,() => NewGroup(true)),
+            ("Объект",T("Удалить","Delete"),"Del",CanChangeBranch,DeleteSelected),
             ("Объект",T("Показать","Focus"),"F",true,FocusScene),
             ("Окно",T("Развернуть сцену","Maximize scene"),"Shift+Space",true,() => maximized = !maximized),
             ("Окно",T("Сбросить раскладку","Reset layout"),"",true,ResetLayout),

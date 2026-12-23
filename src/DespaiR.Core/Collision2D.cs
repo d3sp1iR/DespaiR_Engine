@@ -41,7 +41,7 @@ public sealed partial class Scene
     private bool Blocked(EntityId id, Collider2D own, Vector2 p)
     {
         foreach (var (other, style) in appearances)
-            if (other != id && style.Collider is { Enabled: true, Trigger: false } obstacle &&
+            if (other != id && Active(other) && style.Collider is { Enabled: true, Trigger: false } obstacle &&
                 own.Overlaps(p, obstacle, GetPositionValue(other))) return true;
         return false;
     }

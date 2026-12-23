@@ -1,6 +1,6 @@
 {
   "format": "despair.scene",
-  "version": 2,
+  "version": 3,
   "orthogonal": true,
   "entities": [
     {
@@ -61,7 +61,8 @@
           "offsetY": 0.33
         }
       },
-      "graph": "Graphs/Player.drgraph"
+      "graph": "Graphs/Player.drgraph",
+      "parent": "19"
     },
     {
       "id": "2",
@@ -78,7 +79,8 @@
           "offsetY": 0.3
         }
       },
-      "graph": "Graphs/Warden.drgraph"
+      "graph": "Graphs/Warden.drgraph",
+      "parent": "19"
     },
     {
       "id": "3",
@@ -95,7 +97,8 @@
           "trigger": true
         }
       },
-      "graph": "Graphs/Key.drgraph"
+      "graph": "Graphs/Key.drgraph",
+      "parent": "20"
     },
     {
       "id": "4",
@@ -112,7 +115,8 @@
           "offsetY": 0.2
         }
       },
-      "graph": "Graphs/Chest.drgraph"
+      "graph": "Graphs/Chest.drgraph",
+      "parent": "20"
     },
     {
       "id": "5",
@@ -125,7 +129,8 @@
         "image": "Assets/Presets/DarkFantasy/Courtyard.png",
         "locked": true,
         "layer": -5
-      }
+      },
+      "parent": "21"
     },
     {
       "id": "6",
@@ -142,7 +147,8 @@
           "radius": 0.4,
           "offsetY": 0.35
         }
-      }
+      },
+      "parent": "22"
     },
     {
       "id": "7",
@@ -159,7 +165,8 @@
           "radius": 0.4,
           "offsetY": 0.35
         }
-      }
+      },
+      "parent": "22"
     },
     {
       "id": "8",
@@ -176,7 +183,8 @@
           "radius": 0.4,
           "offsetY": 0.35
         }
-      }
+      },
+      "parent": "22"
     },
     {
       "id": "9",
@@ -193,7 +201,8 @@
           "radius": 0.4,
           "offsetY": 0.35
         }
-      }
+      },
+      "parent": "22"
     },
     {
       "id": "10",
@@ -210,7 +219,8 @@
           "radius": 0.4,
           "offsetY": 0.35
         }
-      }
+      },
+      "parent": "22"
     },
     {
       "id": "11",
@@ -227,7 +237,8 @@
           "radius": 0.4,
           "offsetY": 0.35
         }
-      }
+      },
+      "parent": "22"
     },
     {
       "id": "12",
@@ -244,7 +255,8 @@
           "radius": 0.4,
           "offsetY": 0.35
         }
-      }
+      },
+      "parent": "22"
     },
     {
       "id": "13",
@@ -260,7 +272,8 @@
           "height": 0.65,
           "offsetY": 0.25
         }
-      }
+      },
+      "parent": "23"
     },
     {
       "id": "14",
@@ -276,7 +289,8 @@
           "height": 0.65,
           "offsetY": 0.25
         }
-      }
+      },
+      "parent": "23"
     },
     {
       "id": "15",
@@ -292,7 +306,8 @@
           "height": 0.65,
           "offsetY": 0.25
         }
-      }
+      },
+      "parent": "23"
     },
     {
       "id": "16",
@@ -308,7 +323,8 @@
           "height": 0.65,
           "offsetY": 0.25
         }
-      }
+      },
+      "parent": "23"
     },
     {
       "id": "17",
@@ -324,7 +340,8 @@
           "height": 0.65,
           "offsetY": 0.25
         }
-      }
+      },
+      "parent": "23"
     },
     {
       "id": "18",
@@ -340,7 +357,55 @@
           "height": 0.65,
           "offsetY": 0.25
         }
+      },
+      "parent": "23"
+    },
+    {
+      "id": "19",
+      "name": "Персонажи",
+      "group": true,
+      "position": {
+        "x": 4,
+        "y": 5
       }
+    },
+    {
+      "id": "20",
+      "name": "Предметы",
+      "group": true,
+      "position": {
+        "x": 8.5,
+        "y": 4.5
+      }
+    },
+    {
+      "id": "21",
+      "name": "Окружение",
+      "group": true,
+      "position": {
+        "x": 8.5,
+        "y": 4.5
+      }
+    },
+    {
+      "id": "22",
+      "name": "Деревья",
+      "group": true,
+      "position": {
+        "x": 8.5,
+        "y": 4.5
+      },
+      "parent": "21"
+    },
+    {
+      "id": "23",
+      "name": "Жаровни",
+      "group": true,
+      "position": {
+        "x": 8.5,
+        "y": 4.5
+      },
+      "parent": "21"
     }
   ],
   "tileMap": {

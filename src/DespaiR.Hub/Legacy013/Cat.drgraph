@@ -1,0 +1,11 @@
+{
+  "Version": 1,
+  "Id": "cat-mouse-npc",
+  "Nodes": [
+    { "Id": "follow", "Type": "ai.chase", "X": 0, "Y": 0, "Values": { "prey": "1", "speed": 3.15, "radius": 0.88 } },
+    { "Id": "lose", "Type": "game.end", "X": 300, "Y": 0, "Values": { "text": "Кот поймал мышку!" } }
+  ],
+  "Connections": [
+    { "FromNode": "follow", "FromPort": "caught", "ToNode": "lose", "ToPort": "exec" }
+  ]
+}

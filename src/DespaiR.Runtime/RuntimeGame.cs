@@ -129,9 +129,12 @@ internal sealed class RuntimeGame : Game
                 DrawTile(x, y, hovered == (x, y) ? new Color(95, 220, 220) : new Color(104, 119, 137));
 
         if (runtimeScene.Destination is { } target) DrawTile(target.X, target.Y, new Color(255, 195, 72));
-        var heroPosition = Scene.GetPositionValue(hero);
-        var heroScreen = camera.CellToScreen(grid.Projection, heroPosition);
-        spriteBatch.Draw(pixel, new Microsoft.Xna.Framework.Vector2(heroScreen.X - 12, heroScreen.Y - 22), null, new Color(235, 85, 85), 0, Microsoft.Xna.Framework.Vector2.Zero, new Microsoft.Xna.Framework.Vector2(24, 30), SpriteEffects.None, 0);
+        if (Scene.Active(hero) && !Scene.IsGroup(hero))
+        {
+            var heroPosition = Scene.GetPositionValue(hero);
+            var heroScreen = camera.CellToScreen(grid.Projection, heroPosition);
+            spriteBatch.Draw(pixel, new Microsoft.Xna.Framework.Vector2(heroScreen.X - 12, heroScreen.Y - 22), null, new Color(235, 85, 85), 0, Microsoft.Xna.Framework.Vector2.Zero, new Microsoft.Xna.Framework.Vector2(24, 30), SpriteEffects.None, 0);
+        }
         spriteBatch.End();
         base.Draw(gameTime);
     }
@@ -149,7 +152,7 @@ internal sealed class RuntimeGame : Game
         foreach (var id in Scene.EntityIds.OrderBy(i => Scene.Appearance(i).Layer).ThenBy(i => Project(Scene.GetPositionValue(i)).Y))
         {
             var style = Scene.Appearance(id);
-            if (style.Hidden) continue;
+            if (style.Hidden || !Scene.Active(id) || Scene.IsGroup(id)) continue;
             var (path, flip) = runtimeScene.Graphs.Animator.Frame(id, style);
             var texture = pixel;
             if (path != null && File.Exists(Path.Combine(runtimeScene.Root, path)))

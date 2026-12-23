@@ -47,6 +47,19 @@ internal sealed partial class EditorGame
     {
         ["control.wasd"] = ("Движение WASD", "Управление", "Работает сразу. WASD или стрелки двигают владельца по экрану. Скорость в клетках в секунду. Выход активен при движении."),
         ["control.tap"] = ("Идти к точке", "Управление", "Tap-to-move. Щёлкните по полю левой или правой кнопкой. Новый щелчок меняет цель, WASD отменяет маршрут. Выход срабатывает при прибытии."),
+        ["scene.read"] = ("Позиция", "Сцена", "Мировые координаты объекта. Пустой вход читает позицию владельца графа."),
+        ["time.delta"] = ("Время шага", "Время", "Длительность шага в секундах. Умножьте на скорость для движения с постоянной скоростью."),
+        ["input.axes"] = ("Ввод WASD", "Ввод", "Направление WASD или стрелок в осях сцены, состояние Shift и наличие ввода. Нулевой вектор в покое."),
+        ["select.number"] = ("Выбор числа", "Логика", "Если условие верно, выдаёт A, иначе B. Например, скорость бега и ходьбы."),
+        ["vector.make"] = ("Собрать XY", "Векторы", "Создаёт вектор из двух чисел."),
+        ["vector.split"] = ("Разобрать XY", "Векторы", "Выдаёт компоненты X и Y вектора."),
+        ["vector.add"] = ("Сумма векторов", "Векторы", "A + B. Добавьте смещение к позиции."),
+        ["vector.subtract"] = ("Разность векторов", "Векторы", "A минус B. Направление от B к A с длиной пути."),
+        ["vector.length"] = ("Длина вектора", "Векторы", "Длина разности двух позиций равна расстоянию между ними."),
+        ["vector.normalize"] = ("Нормализовать", "Векторы", "Оставляет направление, длина становится единицей. Нулевой вектор остаётся нулевым."),
+        ["vector.scale"] = ("Умножить вектор", "Векторы", "Умножает обе оси на число. Отрицательное число разворачивает направление."),
+        ["vector.limit"] = ("Ограничить длину", "Векторы", "Укорачивает вектор до заданного максимума. Удобно для шага без перелёта через цель."),
+        ["motion.offset"] = ("Сдвиг с коллизиями", "Действия", "Сдвигает объект на заданный вектор с учётом препятствий. По умолчанию двигает владельца."),
         ["ai.chase"] = ("Преследование", "Управление", "Выберите цель ниже. Владелец сам идёт за ней. Выход «Поймал» срабатывает при входе в радиус поимки."),
         ["event.trigger"] = ("Вход в триггер", "События", "Один раз при входе в зону. Оба объекта должны иметь коллайдеры, один из них в режиме триггера."),
         ["event.interact"] = ("Взаимодействие E", "Управление", "Назначьте этот граф предмету или NPC. Когда игрок с WASD или движением к точке рядом, клавиша E активирует ближайший объект."),
@@ -100,6 +113,12 @@ internal sealed partial class EditorGame
         "caught" => "Поймал",
         "seconds" => "Секунды",
         "elapsed" => "Время",
+        "vector" => "Вектор",
+        "delta" => "Сдвиг",
+        "factor" => "Множитель",
+        "limit" => "Максимум",
+        "run" => "Shift",
+        "pressed" => "Есть ввод",
         "target" => "Объект",
         "condition" => "Условие",
         "action" => "Метод",
@@ -217,6 +236,7 @@ internal sealed partial class EditorGame
         { graphNote = "Для привязки откройте граф внутри проекта."; return; }
         if (selected == null) { CreateAt(ViewCenter); graphPanel = true; }
         var id = selected!.Value;
+        if (Locked(id) || scene.IsGroup(id)) { graphNote = "Выберите незаблокированный объект."; return; }
         history.SetGraph(id, CurrentGraph);
         graphNote = "Граф назначен: " + scene.GetName(id) + ". Ctrl+S сохраняет граф и сцену.";
     }
@@ -230,7 +250,8 @@ internal sealed partial class EditorGame
             foreach (var p in def.Ports.Where(p => p.Direction == GraphPortDirection.Input && p.Type != GraphValueType.Exec && p.Required))
                 values[p.Id] = p.Type switch
                 {
-                    GraphValueType.Float => JsonValue.Create(p.Id == "x" ? 1f : 0f),
+                    GraphValueType.Vector2 => null,
+                    GraphValueType.Float => JsonValue.Create(p.Id is "x" or "factor" or "limit" ? 1f : 0f),
                     GraphValueType.Bool => JsonValue.Create(true),
                     _ => JsonValue.Create(p.Id == "action" ? "demo.click" : "Привет!")
                 };
@@ -268,6 +289,40 @@ internal sealed partial class EditorGame
     {
         node.Values["key"] = name;
         if (node.Type == "variable.set") node.Values["value"] = graph.Variables[name]?.DeepClone();
+    }
+
+    // Insert ordinary nodes, with fresh identities. The sample's end-of-round rule
+    // and pointer controls belong to the demo, not the reusable movement fragment.
+    private void InsertMotion(bool npc)
+    {
+        using var stream = typeof(EditorGame).Assembly.GetManifestResourceStream(npc ? "Motion.Cat" : "Motion.Mouse")!;
+        using var reader = new StreamReader(stream);
+        var fragment = GraphSerializer.Deserialize(reader.ReadToEnd());
+        foreach (var extra in new[] { "lose", "tap", "clock", "win" }) fragment.RemoveNode(extra);
+        var focus = fragment.Nodes.Single(n => n.Id == (npc ? "target" : "speed"));
+        if (npc)
+        {
+            focus.Values.Remove("target");
+            var candidates = scene.EntityIds.Where(id => id != selected && !scene.IsGroup(id)).Take(2).ToArray();
+            if (candidates.Length == 1) focus.Values["target"] = candidates[0].ToString();
+        }
+        float y = graph.Nodes.Count == 0 ? 0 : graph.Nodes.Max(n => n.Y + Height(n)) + 90;
+        float x = graph.Nodes.Count == 0 ? 0 : graph.Nodes.Min(n => n.X);
+        var ids = fragment.Nodes.ToDictionary(n => n.Id, _ => Guid.NewGuid().ToString("N"));
+        foreach (var n in fragment.Nodes)
+        {
+            n.Id = ids[n.Id];
+            n.X += x; n.Y += y;
+            graph.Nodes.Add(n);
+        }
+        foreach (var edge in fragment.Connections)
+            graph.Connect(ids[edge.FromNode], edge.FromPort, ids[edge.ToNode], edge.ToPort);
+        selectedGraphNode = focus;
+        ResetWiring();
+        GraphChanged();
+        fitGraph = true;
+        graphNote = npc ? "Выберите цель. Выход «Да» у «Цель рядом?» свободен для вашего действия." :
+            "В узле «Бег / ходьба» A задаёт скорость с Shift, B без Shift.";
     }
 
     private void ExampleGraph()

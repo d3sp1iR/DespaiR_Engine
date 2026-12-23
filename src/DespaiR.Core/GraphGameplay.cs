@@ -88,7 +88,7 @@ internal sealed class GraphGameplay
                 destinations.Remove(node.Id);
                 return "arrived";
             case "ai.chase":
-                if (values["prey"] is not EntityId target || owner == target || !scene.TryGetPosition(target, out var prey))
+                if (values["prey"] is not EntityId target || owner == target || !scene.Active(target) || !scene.TryGetPosition(target, out var prey))
                 {
                     touching.Remove(node.Id);
                     return "";

@@ -9,6 +9,7 @@
     <Content Include="../../samples/Outpost/Assets/Presets/DarkFantasy/*" Link="Presets/DarkFantasy/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Always" />
     <Compile Include="../../src/Shared/ProjectLock.cs" Link="ProjectLock.cs" />
     <Compile Include="../Shared/PlayInput.cs" Link="PlayInput.cs" />
+    <EmbeddedResource Include="../../samples/CatMouse/Graphs/*.drgraph" LogicalName="Motion.%(Filename)" />
     <EmbeddedResource Include="../../samples/Graph/Branch.drgraph" LogicalName="DespaiR.Branch" />
     <Content Include="AsepriteDotNet.LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Always" />
     <PackageReference Include="AsepriteDotNet" Version="1.9.1" />

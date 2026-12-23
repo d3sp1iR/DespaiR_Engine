@@ -1,0 +1,13 @@
+{
+  "Version": 1,
+  "Id": "cat-mouse-player",
+  "Nodes": [
+    { "Id": "keys", "Type": "control.wasd", "X": 0, "Y": 0, "Values": { "speed": 5.5, "bounded": true } },
+    { "Id": "tap", "Type": "control.tap", "X": 0, "Y": 160, "Values": { "speed": 5.5, "bounded": true } },
+    { "Id": "clock", "Type": "game.timer", "X": 0, "Y": 324, "Values": { "seconds": 20 } },
+    { "Id": "win", "Type": "game.end", "X": 290, "Y": 324, "Values": { "text": "Победа! Мышка ускользнула" } }
+  ],
+  "Connections": [
+    { "FromNode": "clock", "FromPort": "elapsed", "ToNode": "win", "ToPort": "exec" }
+  ]
+}

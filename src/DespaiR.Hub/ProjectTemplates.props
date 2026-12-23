@@ -1,5 +1,6 @@
 <Project>
   <ItemGroup>
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)Legacy013/*.drgraph" LogicalName="Legacy013/%(Filename)%(Extension)" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)../../samples/CatMouse/**/*" Exclude="$(MSBuildThisFileDirectory)../../samples/CatMouse/project.json" LogicalName="CatMouse/%(RecursiveDir)%(Filename)%(Extension)" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)../../samples/Outpost/**/*" Exclude="$(MSBuildThisFileDirectory)../../samples/Outpost/project.json" LogicalName="Outpost/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>

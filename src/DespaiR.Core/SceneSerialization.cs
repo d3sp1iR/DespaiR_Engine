@@ -24,7 +24,7 @@ public sealed class UnknownSceneFormatException : SceneSerializationException
 public static class SceneSerializer
 {
     public const string Format = "despair.scene";
-    public const int CurrentVersion = 2;
+    public const int CurrentVersion = 3;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -77,17 +77,19 @@ public static class SceneSerializer
         var resource = new SceneResource
         {
             Format = Format,
-            Version = CurrentVersion,
+            Version = scene.EntityIds.Any(id => scene.IsGroup(id) || !scene.ActiveSelf(id) || scene.Parent(id).IsValid) ? CurrentVersion : 2,
             Orthogonal = scene.Orthogonal,
-            Entities = scene.Entities
-                .OrderBy(pair => pair.Key)
-                .Select(pair => new EntityResource
+            Entities = scene.Walk()
+                .Select(id => new EntityResource
                 {
-                    Id = pair.Key.Value.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                    Name = scene.GetName(pair.Key),
-                    Graph = scene.GraphPath(pair.Key),
-                    Appearance = scene.Appearance(pair.Key),
-                    Position = new PositionResource { X = pair.Value.Value.X, Y = pair.Value.Value.Y }
+                    Id = id.Value.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    Name = scene.GetName(id),
+                    Parent = scene.Parent(id).IsValid ? scene.Parent(id).ToString() : null,
+                    Group = scene.IsGroup(id),
+                    Inactive = !scene.ActiveSelf(id),
+                    Graph = scene.GraphPath(id),
+                    Appearance = scene.Appearance(id),
+                    Position = new PositionResource { X = scene.GetPositionValue(id).X, Y = scene.GetPositionValue(id).Y }
                 })
                 .ToList(),
             TileMap = new TileMapResource
@@ -143,7 +145,7 @@ public static class SceneSerializer
 
             var version = RequiredInt(root, "version", path);
             if (version is < 1 or > CurrentVersion)
-                throw new UnknownSceneFormatException($"Scene file '{path}' uses unsupported format version {version}; supported versions are 1 and {CurrentVersion}.");
+                throw new UnknownSceneFormatException($"Scene file '{path}' uses unsupported format version {version}; supported versions are 1 through {CurrentVersion}.");
 
             if (!root.TryGetProperty("entities", out var entities) || entities.ValueKind != JsonValueKind.Array)
                 throw Invalid(path, "'entities' must be an array");
@@ -165,6 +167,7 @@ public static class SceneSerializer
                         scene.TileMap[x, y] = new TileCell(type);
                     }
             }
+            var links = new List<(EntityId Child, EntityId Parent)>();
             var ids = new HashSet<EntityId>();
             foreach (var item in entities.EnumerateArray())
             {
@@ -182,6 +185,22 @@ public static class SceneSerializer
                 var x = RequiredFloat(position, "x", path);
                 var y = RequiredFloat(position, "y", path);
                 scene.AddLoadedEntity(id, new Vector2(x, y));
+                if (version >= 3)
+                {
+                    bool Flag(string key) => item.TryGetProperty(key, out var flag) && (flag.ValueKind switch
+                    {
+                        JsonValueKind.True => true,
+                        JsonValueKind.False => false,
+                        _ => throw Invalid(path, $"'{key}' must be a boolean")
+                    });
+                    scene.Configure(id, Flag("group"), !Flag("inactive"));
+                    if (item.TryGetProperty("parent", out _))
+                    {
+                        if (!ulong.TryParse(RequiredString(item, "parent", path), out var parent) || parent == 0)
+                            throw Invalid(path, $"invalid parent for {id}");
+                        links.Add((id, new(parent)));
+                    }
+                }
                 if (item.TryGetProperty("graph", out var graph) && graph.ValueKind != JsonValueKind.Null)
                 {
                     if (graph.ValueKind != JsonValueKind.String) throw Invalid(path, "graph must be a relative file path");
@@ -195,6 +214,12 @@ public static class SceneSerializer
                 }
                 if (item.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(name.GetString()))
                     scene.SetName(id, name.GetString()!);
+            }
+            foreach (var (child, parent) in links)
+            {
+                if (!scene.Exists(parent)) throw Invalid(path, $"missing parent {parent} for {child}");
+                try { scene.Place(child, parent, scene.Children(parent).Count); }
+                catch (InvalidOperationException ex) { throw Invalid(path, ex.Message); }
             }
             return scene;
         }
@@ -269,6 +294,12 @@ public static class SceneSerializer
 
     private sealed class EntityResource
     {
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Parent { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool Group { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool Inactive { get; set; }
         public string? Graph { get; set; }
         public SpriteAppearance? Appearance { get; set; }
         public string Id { get; set; } = "";

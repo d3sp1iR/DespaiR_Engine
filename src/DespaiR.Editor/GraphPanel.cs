@@ -43,7 +43,7 @@ internal sealed partial class EditorGame
     {
         ImGui.TextDisabled("Быстрый доступ   /   Для связи протяните линию от порта или нажмите на два порта по очереди.");
         int index = 0;
-        foreach (var key in new[] { "control.wasd", "control.tap", "ai.chase", "game.timer", "game.end", "event.start", "event.ui", "branch", "variable.get", "scene.move", "message", "math.add" })
+        foreach (var key in new[] { "event.step", "branch", "scene.read", "vector.subtract", "vector.length", "compare.less", "motion.offset", "time.delta", "input.axes", "select.number", "variable.get", "math.multiply" })
         {
             if (index++ > 0 && ImGui.GetItemRectMax().X + 162 < viewMax.X) ImGui.SameLine();
             if (ActionButton(Catalog[key].Title, false, Catalog[key].Help))
@@ -69,6 +69,7 @@ internal sealed partial class EditorGame
         GraphValueType.Bool => 0x77C5F4,
         GraphValueType.String => 0xE2A3DD,
         GraphValueType.EntityRef => 0xBFA3F3,
+        GraphValueType.Vector2 => 0xF4BF61,
         GraphValueType.Any => 0xF5C071,
         _ => Green
     };
@@ -287,13 +288,18 @@ internal sealed partial class EditorGame
                     if (p.Id == "prey")
                     {
                         name = EntityLabel(n, p);
-                        if (name.Length > 10) name = name[..9] + "…";
+                        if (name.Length > 10) name = name[..8] + "...";
                     }
                     else if (p.Id == "bounded") name = n.Values.GetValueOrDefault(p.Id)?.GetValueKind() == System.Text.Json.JsonValueKind.True ? "Карта" : "Свободно";
                     else name += "  " + n.Values.GetValueOrDefault(p.Id);
                 }
-                if (!output && n.Type.StartsWith("scene.") && n.Values.TryGetValue(p.Id, out var v) && !graph.Connections.Any(c => c.ToNode == n.Id && c.ToPort == p.Id))
-                    name += "   " + v;
+                if (!output && !def.EveryStep && !graph.Connections.Any(c => c.ToNode == n.Id && c.ToPort == p.Id))
+                {
+                    if (p.Type == GraphValueType.EntityRef) name = EntityLabel(n, p);
+                    else if (p.Type == GraphValueType.Float && n.Values.TryGetValue(p.Id, out var v)) name += "  " + v;
+                    if (p.Id == "bounded") name = "Границы карты";
+                    if (name.Length > 15) name = name[..12] + "...";
+                }
                 Label(point + new V(output ? -13 - ImGui.CalcTextSize(name).X : 13, -7) * graphZoom, name, Light);
             }
         }

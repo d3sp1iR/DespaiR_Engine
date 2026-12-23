@@ -46,6 +46,7 @@ public sealed class RuntimeScene
 
     public void SetDestination(int x, int y)
     {
+        if (!scene.Active(hero) || scene.IsGroup(hero)) return;
         destination = (x, y);
         scene.MoveTowards(hero, new Vector2(x, y), 5f);
     }
@@ -65,7 +66,7 @@ public sealed class RuntimeScene
         var loaded = SceneSerializer.Load(scenePath);
         var entity = loaded.EntityCount == 0
             ? loaded.CreateEntity()
-            : loaded.EntityIds.OrderBy(id => id).First();
+            : loaded.EntityIds.OrderBy(id => loaded.IsGroup(id) || !loaded.Active(id)).ThenBy(id => id).First();
         return (loaded, entity);
     }
 }

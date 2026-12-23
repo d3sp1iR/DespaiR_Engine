@@ -85,6 +85,7 @@ internal sealed partial class EditorGame : Game
         gameUi.RegisterAction("demo.click", () => { playingGraphs?.Send("event.ui"); });
         graphRegistry.RegisterAction("demo.click", _ => { uiClicks++; status = $"Graph action ({uiClicks})"; return uiClicks; });
         LoadProjectScene();
+        ReadTree();
         ScanAssets();
         Layout();
         FocusScene();
@@ -260,6 +261,7 @@ internal sealed partial class EditorGame : Game
         history = new SceneHistory(scene);
         savedRevision = null;
         scenePath = path;
+        clipboard.Clear(); ReadTree();
         Select(null);
         SetTool(EditorTool.Selection);
         graphPanel = gameView = false;
@@ -276,6 +278,7 @@ internal sealed partial class EditorGame : Game
         {
             SaveGraphs();
             SceneSerializer.Save(scene, scenePath);
+            WriteTree();
             savedRevision = history.Revision; console = $"Сохранено: {scenePath}"; status = "Сцена сохранена";
             return true;
         }
@@ -302,7 +305,7 @@ internal sealed partial class EditorGame : Game
             if (relocating) CopyLooseAssets(folder);
             SceneSerializer.Save(scene, fullPath);
             if (relocating) RelocateGraphs(folder);
-            scenePath = fullPath; ScanAssets(); savedRevision = history.Revision; console = $"Сохранено: {scenePath}"; status = "Сцена сохранена";
+            scenePath = fullPath; WriteTree(); ScanAssets(); savedRevision = history.Revision; console = $"Сохранено: {scenePath}"; status = "Сцена сохранена";
             return true;
         }
         catch (Exception ex) { console = $"Ошибка сохранения: {ex.Message}"; return false; }

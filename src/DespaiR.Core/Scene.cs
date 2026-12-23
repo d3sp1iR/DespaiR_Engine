@@ -73,6 +73,7 @@ public sealed partial class Scene
     {
         EnsureEntity(entity);
         appearance.Validate();
+        TransformDescendants(entity, new(GetPositionValue(entity), appearance.Rotation, appearance.Scale));
         appearances[entity] = appearance;
     }
 
@@ -93,6 +94,10 @@ public sealed partial class Scene
     public Scene Clone()
     {
         var copy = new Scene { Orthogonal = Orthogonal, TileMap = TileMap.Clone(), nextEntityId = nextEntityId };
+        foreach (var (id, list) in children) copy.children[id] = [.. list];
+        foreach (var pair in parents) copy.parents.Add(pair.Key, pair.Value);
+        copy.groups.UnionWith(groups);
+        copy.inactive.UnionWith(inactive);
         foreach (var item in graphs) copy.graphs.Add(item.Key, item.Value);
         foreach (var item in appearances) copy.appearances.Add(item.Key, item.Value);
         foreach (var (entity, position) in positions) copy.positions.Add(entity, position);
@@ -107,6 +112,7 @@ public sealed partial class Scene
         if (nextEntityId == 0) throw new InvalidOperationException("Entity ID space exhausted.");
         var id = new EntityId(nextEntityId);
         nextEntityId = unchecked(nextEntityId + 1);
+        children[default].Add(id);
         positions.Add(id, new Position(position));
         names.Add(id, $"Entity {id}");
         return id;
@@ -126,12 +132,23 @@ public sealed partial class Scene
     public EntityId DuplicateEntity(EntityId entity)
     {
         EnsureEntity(entity);
-        var sourceName = GetName(entity);
-        var copy = CreateEntity(GetPositionValue(entity));
-        SetGraph(copy, GraphPath(entity));
-        appearances[copy] = Appearance(entity);
-        names[copy] = GetUniqueName(sourceName + " Copy", copy);
-        return copy;
+        var copies = new Dictionary<EntityId, EntityId>();
+        foreach (var source in Walk(entity).ToArray())
+        {
+            var copy = CreateEntity(GetPositionValue(source));
+            copies[source] = copy;
+            SetGraph(copy, GraphPath(source));
+            appearances[copy] = Appearance(source);
+            names[copy] = source == entity ? GetUniqueName(GetName(source) + " Copy", copy) : GetName(source);
+            Configure(copy, IsGroup(source), ActiveSelf(source));
+            if (source == entity) Place(copy, Parent(entity), Index(entity) + 1);
+            else
+            {
+                var parent = copies[Parent(source)];
+                Place(copy, parent, Children(parent).Count);
+            }
+        }
+        return copies[entity];
     }
 
     /// <summary>Returns a name that is not used by another entity in this scene.</summary>
@@ -154,6 +171,7 @@ public sealed partial class Scene
     {
         if (!entity.IsValid || positions.ContainsKey(entity))
             throw new InvalidOperationException($"Entity {entity} cannot be loaded.");
+        children[default].Add(entity);
         positions.Add(entity, new Position(position));
         names.Add(entity, $"Entity {entity}");
         if (entity.Value >= nextEntityId)
@@ -167,16 +185,28 @@ public sealed partial class Scene
     {
         if (!entity.IsValid || positions.ContainsKey(entity))
             throw new InvalidOperationException($"Entity {entity} cannot be restored.");
+        children[default].Add(entity);
         positions.Add(entity, new Position(position));
         names.Add(entity, $"Entity {entity}");
     }
 
     public bool DestroyEntity(EntityId entity)
     {
-        graphs.Remove(entity);
-        appearances.Remove(entity);
-        names.Remove(entity);
-        return positions.Remove(entity);
+        if (!Exists(entity)) return false;
+        children[Parent(entity)].Remove(entity);
+        foreach (var id in Walk(entity).ToArray())
+        {
+            children.Remove(id);
+            parents.Remove(id);
+            groups.Remove(id);
+            inactive.Remove(id);
+            graphs.Remove(id);
+            appearances.Remove(id);
+            movements.Remove(id);
+            names.Remove(id);
+            positions.Remove(id);
+        }
+        return true;
     }
 
     public bool Exists(EntityId entity) => positions.ContainsKey(entity);
@@ -192,6 +222,7 @@ public sealed partial class Scene
     public void SetPosition(EntityId entity, Vector2 position)
     {
         EnsureEntity(entity);
+        TransformDescendants(entity, WorldPose(entity) with { Position = position });
         positions[entity] = new Position(position);
     }
 
@@ -225,16 +256,17 @@ public sealed partial class Scene
                 continue;
             }
 
+            if (!Active(entity)) continue;
             var distance = movement.Target - position.Value;
             var step = movement.Speed * (float)elapsed.TotalSeconds;
             if (distance.LengthSquared() <= step * step)
             {
-                positions[entity] = new Position(movement.Target);
+                SetPosition(entity, movement.Target);
                 movements.Remove(entity);
             }
             else if (step > 0)
             {
-                positions[entity] = new Position(position.Value + Vector2.Normalize(distance) * step);
+                SetPosition(entity, position.Value + Vector2.Normalize(distance) * step);
             }
         }
     }
@@ -244,7 +276,7 @@ public sealed partial class Scene
     internal void Translate(EntityId entity, Vector2 delta)
     {
         EnsureEntity(entity);
-        positions[entity] = new Position(positions[entity].Value + delta);
+        SetPosition(entity, positions[entity].Value + delta);
     }
 
     private void EnsureEntity(EntityId entity)

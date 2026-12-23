@@ -9,7 +9,6 @@ namespace DespaiR.Editor;
 internal sealed partial class EditorGame
 {
     private readonly HashSet<EntityId> selection = [];
-    private bool CanEdit => !isPlaying && selection.Any(id => !scene.Appearance(id).Locked);
     private bool hasTiles => scene.TileMap.Enumerate().Any();
     private V origin, pointer;
     private bool dragging, marquee;
@@ -17,7 +16,7 @@ internal sealed partial class EditorGame
     private V Direction(V unit) => V.Normalize(Project(unit));
     private V AxisAt(V screen)
     {
-        if (tool != EditorTool.Move || selected is not { } id || scene.Appearance(id) is { Locked: true } or { Hidden: true }) return V.Zero;
+        if (tool != EditorTool.Move || selected is not { } id || !CanChangeBranch || Hidden(id) || scene.Appearance(id).Hidden) return V.Zero;
         var delta = screen - Screen(scene.GetPositionValue(id));
         foreach (var unit in new[] { V.UnitX, V.UnitY })
         {
@@ -52,10 +51,11 @@ internal sealed partial class EditorGame
 
     private void FocusScene()
     {
-        var ids = selection.Count > 0 ? (IEnumerable<EntityId>)selection : scene.EntityIds;
+        var ids = selection.Count > 0 ? scene.SelectionRoots(selection).SelectMany(scene.Walk) : scene.EntityIds.AsEnumerable();
         var points = new List<V>();
         foreach (var id in ids)
         {
+            if (scene.IsGroup(id) && scene.Children(id).Count > 0) continue;
             var center = Project(scene.GetPositionValue(id));
             var style = scene.Appearance(id);
             var size = Size(style) / camera.Zoom;
@@ -76,7 +76,8 @@ internal sealed partial class EditorGame
     {
         if (!toggle) selection.Clear();
         if (id is { } value && !selection.Add(value)) selection.Remove(value);
-        selected = selection.Count == 0 ? null : selection.Last();
+        selected = id is { } target && selection.Contains(target) ? target : selection.Count == 0 ? null : selection.Last();
+        rangeAnchor = selected;
         nameTarget = null;
     }
 
@@ -84,6 +85,7 @@ internal sealed partial class EditorGame
     {
         if (ImGui.GetIO().KeyShift) { selection.Add(id); selected = id; }
         else Select(id, ImGui.GetIO().KeyCtrl);
+        if (selected is { } target) Reveal(target);
     }
 
     private float FitScale(string image)
@@ -113,56 +115,7 @@ internal sealed partial class EditorGame
         history.RenameEntity(id, scene.GetUniqueName(string.IsNullOrWhiteSpace(name) ? "Sprite" : name, id));
         if (image is not null) history.SetAppearance(id, new(image, Scale: FitScale(image), Animation: ReadAnimation(image)));
         history.GroupSince(start);
-        Select(id);
-    }
-
-    private readonly List<(V Position, string Name, SpriteAppearance Appearance, string? Graph)> clipboard = [];
-    private void CopySelection()
-    {
-        clipboard.Clear();
-        foreach (var id in selection)
-            clipboard.Add((scene.GetPositionValue(id), scene.GetName(id), scene.Appearance(id), scene.GraphPath(id)));
-    }
-
-    private void Paste()
-    {
-        if (clipboard.Count == 0 || isPlaying) return;
-        int start = history.UndoCount;
-        Select(null);
-        foreach (var item in clipboard)
-        {
-            var id = history.CreateEntity(item.Position + V.One);
-            history.RenameEntity(id, scene.GetUniqueName(item.Name, id));
-            history.SetAppearance(id, item.Appearance);
-            if (item.Graph != null) history.SetGraph(id, item.Graph);
-            Select(id, true);
-        }
-        history.GroupSince(start);
-    }
-
-    private void Duplicate()
-    {
-        if (!CanEdit) return;
-        var start = history.UndoCount;
-        var sources = selection.Where(id => !scene.Appearance(id).Locked).ToArray();
-        Select(null);
-        foreach (var id in sources)
-        {
-            var copy = history.DuplicateEntity(id);
-            history.MoveEntity(copy, scene.GetPositionValue(id) + V.UnitX);
-            Select(copy, true);
-        }
-        history.GroupSince(start);
-    }
-
-    private void DeleteSelected()
-    {
-        if (!CanEdit) return;
-        var start = history.UndoCount;
-        foreach (var id in selection)
-            if (!scene.Appearance(id).Locked) history.DeleteEntity(id);
-        history.GroupSince(start);
-        PruneSelection();
+        ChooseNew(id);
     }
 
     private void SetTool(EditorTool value)
@@ -216,6 +169,8 @@ internal sealed partial class EditorGame
                 }
                 return;
             }
+            if (left > 0) TreeKeys(keys, prevKeys);
+            if (io.KeyCtrl && Press(Keys.F)) { maximized = false; focusSearch = true; }
             if (Press(Keys.Escape)) SetTool(EditorTool.Selection);
             if (io.KeyShift && Press(Keys.Space)) maximized = !maximized;
             if (io.KeyCtrl && Press(Keys.K)) focusCommands = true;
@@ -226,6 +181,7 @@ internal sealed partial class EditorGame
                 if (Press(Keys.C) && selection.Count != 0) CopySelection();
                 if (Press(Keys.V)) Paste();
                 if (Press(Keys.D)) Duplicate();
+                if (Press(Keys.G)) { if (io.KeyShift) Ungroup(); else NewGroup(true); }
                 if (Press(Keys.S)) { if (io.KeyShift) PathDialog(FileAction.Save); else Save(); }
                 if (Press(Keys.N)) Request(NewDocument);
                 if (Press(Keys.O)) Request(() => PathDialog(FileAction.Open));
@@ -296,11 +252,11 @@ internal sealed partial class EditorGame
                 origin = pointer;
                 axis = AxisAt(pointer);
                 if (axis != V.Zero) { dragging = true; return; }
-                var hit = DrawOrder().Reverse().FirstOrDefault(id => !scene.Appearance(id).Locked && Hit(id));
+                var hit = DrawOrder().Reverse().FirstOrDefault(id => !Locked(id) && Hit(id));
                 if (hit.IsValid)
                 {
                     if (io.KeyCtrl || !selection.Contains(hit)) SelectFromClick(hit);
-                    dragging = selection.Contains(hit) && !scene.Appearance(hit).Locked;
+                    dragging = selection.Contains(hit) && CanChangeBranch;
                 }
                 else
                 {
@@ -315,14 +271,14 @@ internal sealed partial class EditorGame
             foreach (var id in scene.EntityIds)
             {
                 var p = Screen(scene.GetPositionValue(id));
-                if (scene.Appearance(id) is { Hidden: false, Locked: false } && V.Clamp(p, V.Min(origin, pointer), V.Max(origin, pointer)) == p)
+                if (!scene.IsGroup(id) && !Hidden(id) && !Locked(id) && !scene.Appearance(id).Hidden && V.Clamp(p, V.Min(origin, pointer), V.Max(origin, pointer)) == p)
                     selection.Add(id);
             }
         if (marquee) selected = selection.Count == 0 ? null : selection.Last();
         if (dragging && Moved)
         {
             var start = history.UndoCount;
-            foreach (var id in selection)
+            foreach (var id in scene.SelectionRoots(selection))
             {
                 var (p, a) = Preview(id);
                 history.MoveEntity(id, p);
@@ -338,7 +294,16 @@ internal sealed partial class EditorGame
     {
         var p = scene.GetPositionValue(id);
         var a = scene.Appearance(id);
-        if (!dragging || !Moved || !selection.Contains(id) || a.Locked) return (p, a);
+        if (!dragging || !Moved || Locked(id)) return (p, a);
+        var root = id;
+        foreach (var ancestor in scene.Ancestors(id)) if (selection.Contains(ancestor)) root = ancestor;
+        if (!selection.Contains(root)) return (p, a);
+        if (root != id)
+        {
+            var (pos, style) = Preview(root);
+            var pose = scene.WorldPose(id).RelativeTo(scene.WorldPose(root)).Under(new(pos, style.Rotation, style.Scale));
+            return (pose.Position, a with { Rotation = pose.Rotation, Scale = pose.Scale });
+        }
         var dx = pointer.X - origin.X;
         if (tool == EditorTool.Rotate) return (p, a with { Rotation = snap ? MathF.Round((a.Rotation + dx) / 15) * 15 : a.Rotation + dx });
         if (tool == EditorTool.Scale) return (p, a with { Scale = Math.Clamp(snap ? MathF.Round((a.Scale + dx * .01f) * 10) / 10 : a.Scale + dx * .01f, .01f, 50) });
@@ -353,7 +318,7 @@ internal sealed partial class EditorGame
         return (p + delta, a);
     }
 
-    private IEnumerable<EntityId> DrawOrder() => scene.EntityIds.Where(id => !scene.Appearance(id).Hidden)
+    private IEnumerable<EntityId> DrawOrder() => scene.EntityIds.Where(id => !scene.IsGroup(id) && !scene.Appearance(id).Hidden && (gameView ? scene.Active(id) : !Hidden(id)))
         .OrderBy(id => scene.Appearance(id).Layer).ThenBy(id => Project(scene.GetPositionValue(id)).Y).ThenBy(id => id);
     private static V Turn(V v, float angle) => V.Transform(v, System.Numerics.Matrix3x2.CreateRotation(angle * MathF.PI / 180));
     private V Size(SpriteAppearance a) => (Texture(a.Image)?.Size ?? new V(30)) * a.Scale * camera.Zoom;
@@ -423,7 +388,7 @@ internal sealed partial class EditorGame
                 d.AddCircleFilled(p, 3, Ink(Field));
             }
             if (!gameView && style.Collider is { Enabled: true } collider && (showColliders || selection.Contains(id))) DrawCollider(d, cell, collider);
-            if (!gameView && selection.Contains(id))
+            if (!gameView && (selection.Contains(id) || scene.Ancestors(id).Any(selection.Contains)))
             {
                 d.AddQuad(p - x - y, p + x - y, p + x + y, p - x + y, Ink(Accent), 2);
                 foreach (var corner in new[] { p - x - y, p + x - y, p + x + y, p - x + y }) d.AddRectFilled(corner - new V(3), corner + new V(3), Ink(Light));
@@ -434,7 +399,7 @@ internal sealed partial class EditorGame
         {
             var (cell, a) = Preview(primary);
             var center = Screen(cell);
-            if (!a.Hidden && !a.Locked)
+            if (!a.Hidden && !Hidden(primary) && CanChangeBranch)
             {
                 if (tool == EditorTool.Move) Handles(d, center);
                 if (tool == EditorTool.Rotate) d.AddCircle(center, 42, Ink(Accent), 48, 2);

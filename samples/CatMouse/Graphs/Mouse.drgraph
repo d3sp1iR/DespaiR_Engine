@@ -2,12 +2,161 @@
   "Version": 1,
   "Id": "cat-mouse-player",
   "Nodes": [
-    { "Id": "keys", "Type": "control.wasd", "X": 0, "Y": 0, "Values": { "speed": 5.5, "bounded": true } },
-    { "Id": "tap", "Type": "control.tap", "X": 0, "Y": 160, "Values": { "speed": 5.5, "bounded": true } },
-    { "Id": "clock", "Type": "game.timer", "X": 0, "Y": 324, "Values": { "seconds": 20 } },
-    { "Id": "win", "Type": "game.end", "X": 290, "Y": 324, "Values": { "text": "Победа! Мышка ускользнула" } }
+    {
+      "Id": "tick",
+      "Type": "event.step",
+      "X": 500,
+      "Y": 0,
+      "Name": "",
+      "Values": {}
+    },
+    {
+      "Id": "input",
+      "Type": "input.axes",
+      "X": 0,
+      "Y": 130,
+      "Name": "Клавиши и Shift",
+      "Values": {}
+    },
+    {
+      "Id": "normal",
+      "Type": "vector.normalize",
+      "X": 250,
+      "Y": 120,
+      "Name": "Направление",
+      "Values": {}
+    },
+    {
+      "Id": "speed",
+      "Type": "select.number",
+      "X": 250,
+      "Y": 250,
+      "Name": "Бег / ходьба",
+      "Values": {
+        "a": 9.35,
+        "b": 5.5
+      }
+    },
+    {
+      "Id": "dt",
+      "Type": "time.delta",
+      "X": 250,
+      "Y": 445,
+      "Name": "",
+      "Values": {}
+    },
+    {
+      "Id": "step",
+      "Type": "math.multiply",
+      "X": 500,
+      "Y": 290,
+      "Name": "Скорость x время",
+      "Values": {}
+    },
+    {
+      "Id": "offset",
+      "Type": "vector.scale",
+      "X": 760,
+      "Y": 160,
+      "Name": "Смещение за шаг",
+      "Values": {}
+    },
+    {
+      "Id": "walk",
+      "Type": "motion.offset",
+      "X": 1020,
+      "Y": 0,
+      "Name": "Двигаться",
+      "Values": {
+        "bounded": true
+      }
+    },
+    {
+      "Id": "tap",
+      "Type": "control.tap",
+      "X": 0,
+      "Y": 345,
+      "Name": "Путь по щелчку",
+      "Values": {
+        "speed": 5.5,
+        "bounded": true
+      }
+    },
+    {
+      "Id": "clock",
+      "Type": "game.timer",
+      "X": 760,
+      "Y": 412,
+      "Name": "",
+      "Values": {
+        "seconds": 20
+      }
+    },
+    {
+      "Id": "win",
+      "Type": "game.end",
+      "X": 1020,
+      "Y": 412,
+      "Name": "",
+      "Values": {
+        "text": "Победа! Мышка ускользнула"
+      }
+    }
   ],
   "Connections": [
-    { "FromNode": "clock", "FromPort": "elapsed", "ToNode": "win", "ToPort": "exec" }
+    {
+      "FromNode": "tick",
+      "FromPort": "exec",
+      "ToNode": "walk",
+      "ToPort": "exec"
+    },
+    {
+      "FromNode": "input",
+      "FromPort": "vector",
+      "ToNode": "normal",
+      "ToPort": "vector"
+    },
+    {
+      "FromNode": "input",
+      "FromPort": "run",
+      "ToNode": "speed",
+      "ToPort": "condition"
+    },
+    {
+      "FromNode": "speed",
+      "FromPort": "result",
+      "ToNode": "step",
+      "ToPort": "a"
+    },
+    {
+      "FromNode": "dt",
+      "FromPort": "result",
+      "ToNode": "step",
+      "ToPort": "b"
+    },
+    {
+      "FromNode": "normal",
+      "FromPort": "result",
+      "ToNode": "offset",
+      "ToPort": "vector"
+    },
+    {
+      "FromNode": "step",
+      "FromPort": "result",
+      "ToNode": "offset",
+      "ToPort": "factor"
+    },
+    {
+      "FromNode": "offset",
+      "FromPort": "result",
+      "ToNode": "walk",
+      "ToPort": "delta"
+    },
+    {
+      "FromNode": "clock",
+      "FromPort": "elapsed",
+      "ToNode": "win",
+      "ToPort": "exec"
+    }
   ]
 }

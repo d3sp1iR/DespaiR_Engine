@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 
 namespace DespaiR.Core;
 
-public enum GraphValueType { Exec, Bool, Int, Float, String, EntityRef, Any }
+public enum GraphValueType { Exec, Bool, Int, Float, String, EntityRef, Any, Vector2 }
 public enum GraphPortDirection { Input, Output }
 
 public sealed record GraphPort(string Id, string Name, GraphValueType Type, GraphPortDirection Direction, bool Required = true);
@@ -53,7 +53,7 @@ public sealed class GraphNodeDefinition
     public bool EveryStep { get; init; }
     public Func<GraphExecutionContext, GraphNode, IReadOnlyDictionary<string, object?>, IReadOnlyDictionary<string, object?>>? Evaluate { get; init; }
 }
-public sealed class GraphNodeRegistry
+public sealed partial class GraphNodeRegistry
 {
     private readonly Dictionary<string, GraphNodeDefinition> definitions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Func<IReadOnlyDictionary<string, object?>, object?>> actions = new(StringComparer.Ordinal);
@@ -230,6 +230,7 @@ public sealed class GraphNodeRegistry
         Behavior("ai.chase", target, speed, I("radius", GraphValueType.Float), O("caught", GraphValueType.Exec));
         Behavior("game.timer", I("seconds", GraphValueType.Float), O("elapsed", GraphValueType.Exec));
         r.Register(new() { Type = "game.end", Ports = [I("exec", GraphValueType.Exec), I("text", GraphValueType.String)] });
+        r.RegisterMotion();
         return r;
     }
     private static double Num(object? v) => Convert.ToDouble(v, CultureInfo.InvariantCulture);
